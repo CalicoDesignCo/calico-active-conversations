@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Calico Active Conversations</title>
+  <link rel="icon" href="/mark.svg">
+  <script src="/board.js"></script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <img width="33" height="33" src="/mark.svg" alt="">
+      <strong>Calico <span>Active Conversations</span></strong>
+      <span id="live" role="status">Connecting</span>
+      <button class="icon" data-icon="refresh" id="refresh" aria-label="Refresh conversations" title="Refresh"></button>
+      <button class="icon" id="theme" aria-label="Switch to light mode" title="Switch to light mode"></button>
+      <button class="icon" data-icon="help" id="help" aria-label="How this board works" title="How this board works"></button>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="heading">
+      <h1 id="title">Active conversations</h1>
+      <button id="working" title="Show only conversations where Codex is working" aria-pressed="false" hidden>
+        <span class="waves" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span id="running"></span>
+      </button>
+    </div>
+    <p id="line">Chats stay here until you close them. A new message brings them back.</p>
+    <div class="tools">
+      <label class="search">
+        <span data-icon="search"></span>
+        <input id="query" type="search" aria-label="Search all conversations and projects" placeholder="Search all conversations" autocomplete="off" maxlength="160">
+        <kbd>/</kbd>
+      </label>
+      <label class="select" title="Filter by project">
+        <span data-icon="folder"></span>
+        <select id="project" aria-label="Filter by project"><option value="">All projects</option></select>
+        <span data-icon="chevron"></span>
+      </label>
+      <label class="select sort" title="Sort conversations">
+        <span data-icon="sort"></span>
+        <select id="sort" aria-label="Sort conversations"><option value="latest">Latest first</option><option value="name">Name A–Z</option><option value="project">Project A–Z</option><option value="oldest">Oldest first</option></select>
+        <span data-icon="chevron"></span>
+      </label>
+    </div>
+    <nav aria-label="Conversation views">
+      <button data-view="active" aria-pressed="true">Active <span>0</span></button>
+      <button data-view="closed" aria-pressed="false">Closed <span>0</span></button>
+      <button data-view="all" aria-pressed="false">All chats <span>0</span></button>
+    </nav>
+    <div id="warning" role="alert" hidden></div>
+    <section aria-label="Conversations" class="panel" aria-busy="true">
+      <div class="columns" aria-hidden="true"><span>Conversation</span><span>Project</span><span>Last activity</span><span></span></div>
+      <ul id="rows"></ul>
+      <div id="empty"><h2>Loading conversations…</h2><p></p><button hidden>Show all chats</button></div>
+    </section>
+    <footer><span id="count" aria-live="polite"></span><button id="version">Calico Design Co.</button><span class="private"><span data-icon="lock"></span> Chats stay local</span></footer>
+  </main>
+  <div class="toast" hidden role="status"><span></span><button>Undo</button></div>
+  <dialog aria-labelledby="about">
+    <button class="icon" id="done" data-icon="close" aria-label="Dismiss"></button>
+    <img width="40" height="40" src="/mark.svg" alt="">
+    <h2 id="about">How your board works</h2>
+    <section class="update-panel" aria-label="Software updates">
+      <div><b id="build">Calico Active Conversations</b><button id="checkUpdates">Check now</button></div>
+      <label><input type="checkbox" id="automatic"> Install verified updates automatically</label>
+      <small>Checks GitHub daily while running. The board restarts after an update. Chat data stays on this PC.</small>
+      <output id="updateState" aria-live="polite"></output>
+    </section>
+    <p><b>Active</b> started with the chats you used on the first day. New conversations and new messages in old chats bring them here automatically, even after a restart.</p>
+    <p><b>Close for now</b> hides a task from Active. The conversation keeps running if Codex is working. Your folders, chat history and archives stay as they are.</p>
+    <p><b>Search</b> looks across all unarchived local Codex chats by title or project. Click a title to open it in Codex and add it to Active, or use Add or Reopen to keep it here without opening it.</p>
+    <p><b>Working</b> indicates a turn in progress. Click the count to filter the list. The board checks local chat metadata every second while visible.</p>
+    <p><b>Appearance</b> · Click the sun for light mode or the moon for dark mode. This browser remembers your choice.</p>
+  </dialog>
+</body>
+</html>

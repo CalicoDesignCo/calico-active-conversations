@@ -1,0 +1,15 @@
+Calico Active Conversations
+Copyright 2026 Calico Design Co. All rights reserved.
+Calico Design Co. permits installation and use of the official, unmodified
+Windows release. No additional rights in the Calico name or logo are granted.
+
+This independent project is not affiliated with or endorsed by OpenAI.
+Codex is a product of OpenAI. GitHub hosts the public updates.
+
+The Windows installer includes the official CPython 3.14.11 x64 embeddable
+distribution. See LICENSE.txt in the installed app folder for the Python
+Software Foundation license and bundled third-party notices. This package
+adds the board and its launcher alongside the unmodified runtime files.
+
+Installer created with NSIS 3.13. https://nsis.sourceforge.io/
+
