@@ -31,8 +31,12 @@ class BoardTest(unittest.TestCase):
         self.insert(2, self.now, archived=1)
         self.insert(3, self.now, source='{"subagent":{}}')
         with closing(sqlite3.connect(self.home / "thread_history_1.sqlite")) as db:
-            db.execute("CREATE TABLE thread_turns(thread_id,rollout_ordinal,status,started_at)")
-            db.execute("INSERT INTO thread_turns VALUES (?,?,?,?)", (IDS[0],1,"inProgress",self.now//1000))
+            db.execute("CREATE TABLE thread_turns(thread_id,rollout_ordinal,status,started_at,turn_id)")
+            db.execute("CREATE TABLE thread_items(thread_id,turn_id,rollout_ordinal,item_type,item_json)")
+            db.execute("INSERT INTO thread_turns VALUES (?,?,?,?,?)", (IDS[0],1,"inProgress",self.now//1000-120,IDS[6]))
+            db.commit()
+        with closing(sqlite3.connect(self.home / "logs_2.sqlite")) as db:
+            db.execute("CREATE TABLE logs(id INTEGER PRIMARY KEY,thread_id,ts,ts_nanos,target,feedback_log_body)")
             db.commit()
         with closing(sqlite3.connect(self.home / ".codex-global-state.sqlite")) as db:
             db.execute("CREATE TABLE settings(scope,key,value)")
@@ -53,6 +57,73 @@ class BoardTest(unittest.TestCase):
 
     def states(self):
         return {r["id"]:r["state"] for r in self.board.snapshot()["rows"]}
+
+    def event(self, age, target, message, turn=6, thread=0):
+        self.write("INSERT INTO logs VALUES (NULL,?,?,?,?,?)",
+                   (IDS[thread],self.now//1000-age,0,target,"turn_id="+IDS[turn]+" "+message),
+                   "logs_2.sqlite")
+
+    def check_signal(self, waiting=None, working=True):
+        snapshot = self.board.snapshot()
+        self.assertFalse(snapshot["warnings"])
+        row = next(r for r in snapshot["rows"] if r["id"] == IDS[0])
+        self.assertEqual((row["waiting"], row["working"]), (waiting, working))
+        self.assertNotIn("private fixture", json.dumps(snapshot))
+        self.assertNotIn("private fixture", self.state.read_text())
+
+    def test_pending_approval_and_resume(self):
+        self.event(75, "codex_guardian_v2::async_scorer::approval",
+                   'tool.call_id="call_A" reviewing approval reason=Policy private fixture')
+        self.event(74, "codex_core::history_item_count", "history_items=8")
+        self.event(73, "codex_core::tools::parallel", 'call_id="call_B" tool call completed')
+        self.check_signal("approval", False)
+        self.event(72, "codex_core::session::handlers", 'operation="resolve_elicitation"')
+        self.check_signal()
+
+    def test_review_grace_completion_and_scope(self):
+        review = "codex_guardian_v2::async_scorer::approval"
+        marker = 'call_id="call_A" reviewing approval'
+        self.event(80, review, marker, turn=7)
+        self.event(65, review, marker, thread=1)
+        self.event(64, "unrelated", marker)
+        self.check_signal()
+        self.event(60, review, marker)
+        self.event(60, "codex_core::tools::parallel", 'call_id="call_A" tool call completed')
+        self.event(1, review, 'call_id="call_C" reviewing approval')
+        self.check_signal()
+
+    def test_async_question_and_reply(self):
+        def item(n, kind, data):
+            self.write("INSERT INTO thread_items VALUES (?,?,?,?,?)",
+                       (IDS[0], IDS[6], n, kind, json.dumps(data)), "thread_history_1.sqlite")
+        item(1, "agentMessage", {"questions":None})
+        self.check_signal()
+        item(2, "agentMessage", {"questions":[{"question":"private fixture"}]})
+        item(3, "agentMessage", {"questions":[]})
+        self.check_signal("question", False)
+        item(4, "userMessage", {})
+        self.check_signal()
+
+    def test_blocking_input_and_turn_end(self):
+        self.event(5, "codex_core::stream_events_utils", 'tool_name="request_user_input_async"')
+        self.check_signal()
+        self.event(3, "codex_core::stream_events_utils", 'tool_name="request_user_input"')
+        self.check_signal("question", False)
+        self.event(2, "codex_core::tools::parallel", 'call_id="call_X" tool call completed')
+        self.check_signal()
+        self.event(1, "codex_core::stream_events_utils", 'tool_name="request_user_input"')
+        self.write("UPDATE thread_turns SET status='completed'", (), "thread_history_1.sqlite")
+        self.check_signal(None, False)
+
+    def test_missing_optional_sources(self):
+        self.write("DROP TABLE logs", (), "logs_2.sqlite")
+        result = self.board.snapshot()
+        self.assertTrue(result["rows"][0]["working"])
+        self.assertTrue(any("Approval" in msg for msg in result["warnings"]))
+        self.write("ALTER TABLE thread_turns DROP COLUMN turn_id", (), "thread_history_1.sqlite")
+        result = self.board.snapshot()
+        self.assertTrue(result["rows"][0]["working"])
+        self.assertTrue(any("Waiting" in msg for msg in result["warnings"]))
 
     def test_today_and_new(self):
         self.assertEqual(self.states(), {IDS[0]:"active", IDS[1]:"older"})

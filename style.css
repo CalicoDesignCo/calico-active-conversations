@@ -26,11 +26,17 @@ header{background:white;border-bottom:1px solid var(--line)}
 #refresh.busy svg{animation:spin .6s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 main{padding:34px 0 40px}
-.heading{justify-content:space-between;gap:8px}
+.heading{justify-content:space-between;gap:8px;flex-wrap:wrap}
+.signals{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.signals:not(:has(button:not([hidden]))){display:none}
 h1{font-size:clamp(25px,3.1vw,35px);letter-spacing:-.045em;font-weight:655;line-height:1.25}
 #line,#empty p,dialog p{color:var(--muted);font-size:14px;line-height:1.58}
 #line{margin:6px 0 22px}
-#working{color:#08654e;background:var(--mint);border:1px solid #bfe3cf;border-radius:30px;padding:6px 13px;font-size:13px;white-space:nowrap}
+.signals button{border:1px solid;border-radius:30px;padding:6px 13px;font-size:13px;white-space:nowrap}
+#working{color:#08654e;background:var(--mint);border-color:#bfe3cf}
+#waiting{color:#aa182c;background:#fff0f1;border-color:#f3bfc6}
+#waiting>span:first-child{display:grid;place-items:center;width:16px;height:16px;font-weight:750;font-size:12px;line-height:1;border-radius:50%;color:white;background:#cb243c}
+.attention{display:block;font-size:12px;font-weight:650;color:#b21a30;margin-top:1px;letter-spacing:0}
 #working:hover,#working[aria-pressed=true]{color:white;background:var(--green);border-color:var(--green)}
 .waves{height:14px;display:inline-flex;gap:2px;align-items:center}
 .waves i{background:currentColor;width:2px;height:6px;border-radius:2px;animation:beat 1.2s ease-in-out infinite alternate}
@@ -139,6 +145,11 @@ select option{background:white;color:var(--ink)}
 [data-theme="dark"] li:hover{background:#20282c}
 [data-theme="dark"] .status{color:#b0bfc6}
 [data-theme="dark"] .status.on{background:var(--mint);color:var(--green)}
+[data-theme="dark"] #waiting{color:#ffa7b1;background:#402128;border-color:#853742}
+[data-theme="dark"] .attention{color:#ffa1ab}
+.signals #waiting:is(:hover,[aria-pressed=true]){background:#b91c35;color:white;border-color:#b91c35}
+.signals #waiting:is(:hover,[aria-pressed=true])>span:first-child{color:#b91c35;background:white}
+.chat .status.waiting{display:inline-grid;background:#cf233c;color:white;font-size:21px;font-weight:750;line-height:1}
 [data-theme="dark"] .tag{background:#2a3338;color:#c7d2d8}
 [data-theme="dark"] .lavender{background:#353048;color:#d3baff}
 [data-theme="dark"] .blue{background:#21364f;color:#a9d1ff}
@@ -173,7 +184,7 @@ select option{background:white;color:var(--ink)}
  .bar strong{font-size:15px}
  main{padding-top:22px}
  #line{font-size:13px;margin:6px 0 16px}
- #working{font-size:12px;padding:5px 10px}
+ .signals button{font-size:12px;padding:5px 10px}
  .tools{display:grid;grid-template-columns:1fr 1fr;gap:8px}
  .search{grid-column:1/-1}
  .select,.search{height:39px}
@@ -199,7 +210,7 @@ select option{background:white;color:var(--ink)}
  #live{font-size:12px;padding-right:7px}
  .heading{flex-wrap:wrap}
  h1{font-size:23px}
- #working{font-size:11px;padding:4px 8px}
+ .signals button{font-size:11px;padding:4px 8px}
  .select{font-size:13px}
  .select span{left:9px}
  select{padding-left:32px;padding-right:25px}

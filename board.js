@@ -76,7 +76,7 @@ function startBoard() {
     return palette[color];
   }
   const collator = new Intl.Collator(undefined,{sensitivity:"base",numeric:true});
-  let rows = [], view = "active", prior = "active", onlyWorking = false, loading = false;
+  let rows = [], view = "active", prior = "active", statusFilter = "", loading = false;
   let loaded = false, mutating = false, revision = 0, toastTimer, previous = "", projectsKey = "";
   const fmt = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric"});
   const words = value => value.trim().toLowerCase().normalize("NFKD").replace(/\p{M}/gu,"");
@@ -95,16 +95,21 @@ function startBoard() {
   }
   function rowItem(row) {
     const li=element("li"), summary=element("div","summary");
-    const chat=element("button","chat"), status=element("span",row.working?"status on":"status");
+    const attention=row.waiting==="approval"?"Check approval":row.waiting==="question"?"Question for you":"";
+    const chat=element("button","chat"), status=element("span",attention?"status waiting":row.working?"status on":"status");
     chat.dataset.id=row.id;
     chat.dataset.action="open";
     chat.title="Open in Codex"+(row.state==="active"?"":" and add to Active");
-    chat.setAttribute("aria-label",chat.title+" · "+row.name+(row.working?" · Working":""));
-    status.title=row.working?"Codex is working":"Conversation";
-    status.append(row.working?$(".waves").cloneNode(true):icon("chat"));
+    const labelText=attention||(row.working?"Working":"");
+    chat.setAttribute("aria-label",chat.title+" · "+row.name+(labelText?" · "+labelText:""));
+    status.title=attention?attention+" · Open in Codex to check":row.working?"Codex is working":"Conversation";
+    status.setAttribute("aria-hidden","true");
+    status.append(attention?"?":row.working?$(".waves").cloneNode(true):icon("chat"));
+    const name=element("span","name",row.name);
+    if (attention) name.append(element("span","attention",attention));
     const arrow=icon("go");
     arrow.classList.add("go");
-    chat.append(status,element("span","name",row.name),arrow);
+    chat.append(status,name,arrow);
     summary.append(chat);
     const tag=element("span","tag "+projectColor(row.project));
     tag.append(icon("folder"),element("span","",row.project));
@@ -135,22 +140,30 @@ function startBoard() {
     const matches=rows.filter(r=>(!project.value||r.project===project.value)
       && (!query.length||query.every(q=>words(r.name+" "+r.project).includes(q))));
     const current=matches.filter(r=>view==="all"||r.state===view);
-    const working=current.filter(r=>r.working).length;
-    $("#working").hidden=!working&&!onlyWorking;
-    $("#working").setAttribute("aria-pressed",String(onlyWorking));
-    $("#running").textContent=working+" working"+(onlyWorking?" ×":"");
-    $("#running").parentElement.title=onlyWorking?"Show all statuses":"Show working only";
+    const matchesStatus=r=>!statusFilter||r[statusFilter];
+    function updateFilter(key, counter, label) {
+      const button=$("#"+key), count=current.filter(r=>r[key]).length, selected=statusFilter===key;
+      button.hidden=!count&&!selected;
+      button.setAttribute("aria-pressed",String(selected));
+      const text=count+" "+label+(selected?" ×":"");
+      if ($(counter).textContent!==text) $(counter).textContent=text;
+      button.title=selected?"Show all statuses":"Show "+label+" only";
+      return count;
+    }
+    const waiting=updateFilter("waiting","#needs","waiting");
+    updateFilter("working","#running","working");
     for (const tab of tabs) {
       const group=tab.dataset.view;
       tab.setAttribute("aria-pressed",String(view===group));
-      tab.querySelector("span").textContent=matches.filter(r=>(group==="all"||r.state===group)&&(!onlyWorking||r.working)).length;
+      tab.querySelector("span").textContent=matches.filter(r=>(group==="all"||r.state===group)&&matchesStatus(r)).length;
     }
     $("#title").textContent=lines[view][0];
     $("#line").textContent=lines[view][1];
-    document.title=lines[view][0]+" · Calico";
-    const shown=current.filter(r=>!onlyWorking||r.working);
+    document.title=(waiting?"("+waiting+" waiting) ":"")+lines[view][0]+" · Calico";
+    const shown=current.filter(matchesStatus);
     const stamp=r=>view==="all"?r.activity:r.order;
     shown.sort((a,b)=>{
+      if (view==="active" && sort.value==="latest" && !!a.waiting!==!!b.waiting) return a.waiting?-1:1;
       if (sort.value==="name") return collator.compare(a.name,b.name);
       if (sort.value==="project"){
         const delta=collator.compare(a.project,b.project);
@@ -175,7 +188,7 @@ function startBoard() {
     $("#empty").hidden=Boolean(shown.length);
     $(".columns").hidden=!shown.length;
     if (!shown.length) {
-      const filtered=query.length||project.value||onlyWorking;
+      const filtered=query.length||project.value||statusFilter;
       $("#empty h2").textContent=filtered?"No matching conversations":view==="closed"?"No chats closed yet":view==="active"?"All caught up":"No local conversations yet";
       $("#empty p").textContent=filtered?"Try a different search or clear your filters.":
         view==="closed"?"Chats you close on this board will appear here.":
@@ -189,23 +202,25 @@ function startBoard() {
   function switchView(v){
     view=v;
     prior=v;
-    onlyWorking=false;
+    statusFilter="";
     render();
   }
   for(const tab of tabs) tab.onclick=()=>switchView(tab.dataset.view);
   search.oninput=()=>{
     if (search.value.trim() && !search.dataset.active) {
-      prior=view; view="all"; onlyWorking=false; search.dataset.active="yes";
+      prior=view; view="all"; statusFilter=""; search.dataset.active="yes";
     } else if(!search.value.trim() && search.dataset.active) {
       view=prior; delete search.dataset.active;
     }
     render();
   };
-  project.onchange=()=>{onlyWorking=false; render();};
+  project.onchange=()=>{statusFilter=""; render();};
   sort.onchange=render;
-  $("#working").onclick=()=>{onlyWorking=!onlyWorking;render();};
+  for (const key of ["working","waiting"]) {
+    $("#"+key).onclick=()=>{statusFilter=statusFilter===key?"":key;render();};
+  }
   $("#empty button").onclick=()=>{
-    const filters=onlyWorking||project.value||search.value;
+    const filters=statusFilter||project.value||search.value;
     search.value=""; delete search.dataset.active; project.value="";
     switchView(filters?prior:"all");
   };

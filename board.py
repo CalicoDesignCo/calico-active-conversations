@@ -30,6 +30,8 @@ HOST, PORT = "127.0.0.1", 43783
 URL = f"http://{HOST}:{PORT}"
 ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 LOCK = RLock()
+# Most approval reviews finish automatically. Only flag one that stays open.
+REVIEW_GRACE_MS = 30_000
 
 
 def now_ms():
@@ -64,6 +66,91 @@ def project_labels(home):
     return labels
 
 
+def has_question(history, key, turn):
+    # Codex records async questions as agentMessage items. Only ask SQLite for
+    # the presence of a question since the user's last reply, never its text.
+    return history.execute("""
+        SELECT EXISTS (
+            SELECT 1 FROM thread_items
+            WHERE thread_id=? AND turn_id=? AND item_type='agentMessage'
+              AND rollout_ordinal > coalesce((
+                  SELECT max(rollout_ordinal) FROM thread_items
+                  WHERE thread_id=? AND item_type='userMessage'
+              ), -1)
+              AND json_array_length(item_json, '$.questions') > 0
+        )""", (key, turn, key)).fetchone()[0]
+
+
+def pending_review(logs, key, turn, started):
+    # The desktop's activeFlags aren't persisted in thread_turns. Look only at
+    # recent events for this running turn. Return event metadata, never log text.
+    events = logs.execute("""
+        WITH recent AS (
+            SELECT ts, ts_nanos, id, target, feedback_log_body AS body
+            FROM logs WHERE thread_id=? AND ts>=?
+            ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 128
+        )
+        SELECT ts, CASE
+            WHEN target='codex_core::session::handlers' AND
+                (instr(body, 'operation="resolve_elicitation"') OR
+                 instr(body, 'operation="exec_approval"') OR
+                 instr(body, 'operation="patch_approval"') OR
+                 instr(body, 'operation="user_input_answer"')) THEN 'answered'
+            WHEN instr(body, ?) = 0 THEN NULL
+            WHEN target='codex_guardian_v2::async_scorer::approval'
+                AND instr(body, 'reviewing approval') THEN 'review'
+            WHEN target='codex_core::tools::parallel'
+                AND instr(body, 'tool call completed') THEN 'done'
+            WHEN target='codex_core::stream_events_utils'
+                AND instr(body, 'tool_name="request_user_input"') THEN 'question'
+        END AS event,
+        CASE WHEN instr(body, 'call_id="') THEN
+            substr(body, instr(body, 'call_id="') + 9,
+                   instr(substr(body, instr(body, 'call_id="') + 9), '"') - 1)
+        END AS call_id
+        FROM recent WHERE target IN ('codex_guardian_v2::async_scorer::approval',
+            'codex_core::tools::parallel','codex_core::session::handlers',
+            'codex_core::stream_events_utils')
+        ORDER BY ts DESC, ts_nanos DESC, id DESC
+        """, (key, started, "turn_id=" + turn))
+    finished = set()
+    for stamp, event, call in events:
+        if event == "answered":
+            break
+        if event == "done":
+            finished.add(call)
+        elif event == "question":
+            return "question" if not finished else None
+        elif event == "review" and call and call not in finished:
+            if now_ms() - stamp * 1000 >= REVIEW_GRACE_MS:
+                return "approval"
+            finished.add(call)  # Ignore earlier reviews of this same call.
+    return None
+
+
+def waiting_signals(home, history, latest, warnings):
+    running = {key: last for key, last in latest.items() if last["status"] == "inProgress"}
+    waiting = {}
+    if not running:
+        return waiting
+    try:
+        for key, last in running.items():
+            if has_question(history, key, last["turn_id"]):
+                waiting[key] = "question"
+    except sqlite3.Error:
+        warnings.append("Question indicators are temporarily unavailable.")
+    try:
+        with read_db(versioned(home, "logs")) as logs:
+            for key, last in running.items():
+                if key not in waiting and isinstance(last["turn_id"], str) and last["turn_id"]:
+                    signal = pending_review(logs, key, last["turn_id"], last["started_at"])
+                    if signal:
+                        waiting[key] = signal
+    except (sqlite3.Error, OSError):
+        warnings.append("Approval indicators are temporarily unavailable.")
+    return waiting
+
+
 def conversations(home):
     with read_db(versioned(home, "state")) as db:
         rows = db.execute("""
@@ -79,16 +166,21 @@ def conversations(home):
     except (sqlite3.Error, OSError, ValueError, AttributeError, TypeError):
         labels = {}
         warnings.append("Showing folder names while project names are unavailable.")
-    latest = {}
+    latest, waiting = {}, {}
     try:
         with read_db(versioned(home, "thread_history")) as history:
             history.execute("BEGIN")
+            has_turn = any(c["name"] == "turn_id" for c in history.execute("PRAGMA table_info(thread_turns)"))
+            turn_column = "turn_id" if has_turn else "NULL AS turn_id"
             for row in rows:
-                # One indexed lookup per chat, no chat messages, prompts or tool data.
-                last = history.execute("""SELECT status, started_at FROM thread_turns
+                last = history.execute(f"""SELECT status, started_at, {turn_column} FROM thread_turns
                     WHERE thread_id=? ORDER BY rollout_ordinal DESC LIMIT 1""", (row["id"],)).fetchone()
                 if last:
                     latest[row["id"]] = last
+            if has_turn:
+                waiting = waiting_signals(home, history, latest, warnings)
+            else:
+                warnings.append("Waiting indicators require a newer Codex history format.")
     except (sqlite3.Error, OSError):
         warnings.append("Working indicators are temporarily unavailable.")
     result = []
@@ -102,8 +194,9 @@ def conversations(home):
         project = row["project"] or labels.get(key) or (None if dated else cwd.name) or "No project"
         last = latest.get(key)
         activity = max(row["activity"], row["created"], ((last["started_at"] or 0) * 1000 if last else 0))
-        working = bool(last and last["status"] == "inProgress")
-        result.append(dict(id=key, name=name, project=project, activity=activity, working=working))
+        working = bool(last and last["status"] == "inProgress" and key not in waiting)
+        result.append(dict(id=key, name=name, project=project, activity=activity,
+                           working=working, waiting=waiting.get(key)))
     return result, warnings
 
 

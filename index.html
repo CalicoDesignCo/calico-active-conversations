@@ -23,10 +23,15 @@
   <main class="wrap">
     <div class="heading">
       <h1 id="title">Active conversations</h1>
-      <button id="working" title="Show only conversations where Codex is working" aria-pressed="false" hidden>
-        <span class="waves" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-        <span id="running"></span>
-      </button>
+      <div class="signals" role="group" aria-label="Filter by status">
+        <button id="waiting" aria-pressed="false" hidden>
+          <span aria-hidden="true">?</span><span id="needs" aria-live="polite"></span>
+        </button>
+        <button id="working" aria-pressed="false" hidden>
+          <span class="waves" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span id="running"></span>
+        </button>
+      </div>
     </div>
     <p id="line">Chats stay here until you close them. A new message brings them back.</p>
     <div class="tools">
@@ -73,7 +78,8 @@
     <p><b>Active</b> started with the chats you used on the first day. New conversations and new messages in old chats bring them here automatically, even after a restart.</p>
     <p><b>Close for now</b> hides a task from Active. The conversation keeps running if Codex is working. Your folders, chat history and archives stay as they are.</p>
     <p><b>Search</b> looks across all unarchived local Codex chats by title or project. Click a title to open it in Codex and add it to Active, or use Add or Reopen to keep it here without opening it.</p>
-    <p><b>Working</b> indicates a turn in progress. Click the count to filter the list. The board checks local chat metadata every second while visible.</p>
+    <p><b>A red question mark</b> means Codex asked a question or an approval check has been open for at least 30 seconds. Click the title to respond in Codex. A slow automatic review can also trigger this cue, and some prompts may leave no local signal.</p>
+    <p><b>Green bars</b> show a turn in progress with no visible request. Click either count to filter. The board checks local status every second while visible.</p>
     <p><b>Appearance</b> · Click the sun for light mode or the moon for dark mode. This browser remembers your choice.</p>
   </dialog>
 </body>
