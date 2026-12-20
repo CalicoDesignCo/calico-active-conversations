@@ -7,6 +7,8 @@ ManifestDPIAware true
 !include "WordFunc.nsh"
 !include "FileFunc.nsh"
 !define NAME "Calico Active Conversations"
+!define APP "CalicoActiveConversations.exe"
+!define STARTUP "Software\Microsoft\Windows\CurrentVersion\Run"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\CalicoActiveConversations"
 !define ROOT "$LOCALAPPDATA\Programs\Calico Active Conversations"
 Name "${NAME}"
@@ -27,12 +29,12 @@ VIAddVersionKey "LegalCopyright" "Copyright 2026 Calico Design Co."
 !define MUI_WELCOMEFINISHPAGE_BITMAP "${OUT}\welcome.bmp"
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "${OUT}\welcome.bmp"
 !define MUI_WELCOMEPAGE_TITLE "Calico Active Conversations"
-!define MUI_WELCOMEPAGE_TEXT "Keep your local Codex conversations on one task board. Close a task for now and it returns when new work starts.$\r$\n$\r$\nSetup installs version ${VER} for your Windows account. Chats stay on this PC. The board checks GitHub daily and installs verified updates while running. You can turn this off in Help."
+!define MUI_WELCOMEPAGE_TEXT "Keep your local Codex conversations in a desktop window. A red question mark on the tray icon tells you when to check Codex.$\r$\n$\r$\nVersion ${VER} starts in the tray at sign-in and can send Windows notifications. Change these and automatic GitHub updates in Settings. Requires Microsoft Edge WebView2 Runtime."
 !define MUI_WELCOMEPAGE_BUTTON "Install"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "Your task board is ready"
-!define MUI_FINISHPAGE_TEXT "Open Calico Active Conversations from Windows Start any time. Your board runs in your browser and reads local Codex chat metadata."
+!define MUI_FINISHPAGE_TEXT "Open Calico Active Conversations from Windows Start. Closing or minimizing the window keeps the board running in the system tray. Right-click the tray icon to exit."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION Launch
 !define MUI_FINISHPAGE_RUN_TEXT "Open Calico Active Conversations"
@@ -47,6 +49,7 @@ VIAddVersionKey "LegalCopyright" "Copyright 2026 Calico Design Co."
 Var Prev
 Var AppDir
 Var Handle
+Var VerifyOnly
 
 Function .onInit
   SetShellVarContext current
@@ -77,16 +80,24 @@ Function .onInit
     ${EndIf}
   ${EndIf}
   StrCpy $AppDir "$INSTDIR\app-${VER}"
+  ${GetParameters} $2
+  ClearErrors
+  ${GetOptions} $2 "/VERIFYONLY" $3
+  ${IfNot} ${Errors}
+    InitPluginsDir
+    StrCpy $VerifyOnly "yes"
+    StrCpy $AppDir "$PLUGINSDIR\verify"
+  ${EndIf}
 FunctionEnd
 
 Function DesktopLink
   SetOutPath "$AppDir"
-  CreateShortcut "$DESKTOP\${NAME}.lnk" "$AppDir\pythonw.exe" '-I -B "$AppDir\board.py"' "$AppDir\board.ico" 0 SW_SHOWNORMAL "" "View active Codex conversations"
+  CreateShortcut "$DESKTOP\${NAME}.lnk" "$AppDir\${APP}" "" "$AppDir\board.ico" 0 SW_SHOWNORMAL "" "View active Codex conversations"
 FunctionEnd
 
 Function Launch
   SetOutPath "$AppDir"
-  Exec '"$AppDir\pythonw.exe" -I -B "$AppDir\board.py"'
+  Exec '"$AppDir\${APP}"'
 FunctionEnd
 
 Section "Board"
@@ -94,6 +105,7 @@ Section "Board"
   SetOverwrite ifdiff
   File "${OUT}\payload\*.*"
   File "${OUT}\board.ico"
+  File "${OUT}\${APP}"
   File "${OUT}\VerifyRelease.exe"
   File "board.py"
   File "updates.py"
@@ -107,15 +119,32 @@ Section "Board"
   ClearErrors
   ExecWait '"$AppDir\pythonw.exe" -I -B "$AppDir\board.py" --self-test' $0
   IfErrors failed
+  StrCmp $0 0 0 failed
+  ClearErrors
+  ExecWait '"$AppDir\${APP}" --self-test' $0
+  IfErrors failed
   StrCmp $0 0 passed
+  MessageBox MB_ICONSTOP|MB_OK "The desktop window needs Microsoft Edge WebView2 Runtime. Install or repair that runtime, then retry setup." /SD IDOK
+  SetErrorLevel 2
+  Abort
   failed:
     MessageBox MB_ICONSTOP|MB_OK "The new files did not pass the startup test. Setup could not finish." /SD IDOK
     SetErrorLevel 1
     Abort
   passed:
+  StrCmp $VerifyOnly "yes" complete
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   ClearErrors
-  CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$AppDir\pythonw.exe" '-I -B "$AppDir\board.py"' "$AppDir\board.ico" 0 SW_SHOWNORMAL "" "View active Codex conversations"
+  CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$AppDir\${APP}" "" "$AppDir\board.ico" 0 SW_SHOWNORMAL "" "View active Codex conversations"
+  IfErrors failed
+  ; Preserve a disabled startup preference across subsequent updates.
+  ReadRegStr $2 HKCU "${STARTUP}" "${NAME}"
+  ReadRegDWORD $3 HKCU "${KEY}" "DesktopSettings"
+  ${If} $3 != 1
+  ${OrIf} $2 != ""
+    WriteRegStr HKCU "${STARTUP}" "${NAME}" '"$AppDir\${APP}" --startup'
+  ${EndIf}
+  WriteRegDWORD HKCU "${KEY}" "DesktopSettings" 1
   IfFileExists "$DESKTOP\${NAME}.lnk" 0 +2
     Call DesktopLink
   WriteRegStr HKCU "${KEY}" "DisplayName" "${NAME}"
@@ -127,10 +156,12 @@ Section "Board"
   WriteRegStr HKCU "${KEY}" "URLInfoAbout" "https://github.com/CalicoDesignCo/calico-active-conversations"
   WriteRegDWORD HKCU "${KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${KEY}" "NoRepair" 1
+  ClearErrors
   FileOpen $0 "$INSTDIR\current.txt" w
   FileWrite $0 "${VER}"
   FileClose $0
   IfErrors failed
+  complete:
   SetErrorLevel 0
 SectionEnd
 
@@ -140,7 +171,8 @@ Section "Uninstall"
   FileOpen $0 "$INSTDIR\current.txt" w
   FileWrite $0 "remove"
   FileClose $0
-  Sleep 1700
+  Sleep 2600
+  DeleteRegValue HKCU "${STARTUP}" "${NAME}"
   Delete "$SMPROGRAMS\${NAME}.lnk"
   Delete "$DESKTOP\${NAME}.lnk"
   DeleteRegKey HKCU "${KEY}"

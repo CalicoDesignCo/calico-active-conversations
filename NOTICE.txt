@@ -13,3 +13,7 @@ adds the board and its launcher alongside the unmodified runtime files.
 
 Installer created with NSIS 3.13. https://nsis.sourceforge.io/
 
+The desktop app includes Microsoft's WebView2 SDK redistributable files.
+See WebView2-LICENSE.txt and WebView2-NOTICE.txt in the installed version
+folder. Windows provides the separately installed WebView2 Runtime.
+

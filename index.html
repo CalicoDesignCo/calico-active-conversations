@@ -15,6 +15,8 @@
       <img width="33" height="33" src="/mark.svg" alt="">
       <strong>Calico <span>Active Conversations</span></strong>
       <span id="live" role="status">Connecting</span>
+      <button class="icon" id="compact" hidden aria-pressed="false" data-icon="compact" aria-label="Compact view" title="Compact view"></button>
+      <button class="icon" id="pin" hidden aria-pressed="false" data-icon="pin" aria-label="Always on top" title="Always on top"></button>
       <button class="icon" data-icon="refresh" id="refresh" aria-label="Refresh conversations" title="Refresh"></button>
       <button class="icon" id="theme" aria-label="Switch to light mode" title="Switch to light mode"></button>
       <button class="icon" data-icon="help" id="help" aria-label="How this board works" title="How this board works"></button>
@@ -68,7 +70,17 @@
   <dialog aria-labelledby="about">
     <button class="icon" id="done" data-icon="close" aria-label="Dismiss"></button>
     <img width="40" height="40" src="/mark.svg" alt="">
-    <h2 id="about">How your board works</h2>
+    <h2 id="about">Settings &amp; help</h2>
+    <section hidden class="update-panel" id="desktop" aria-label="Desktop settings">
+      <b>Windows</b>
+      <label><input type="checkbox" id="startup"> Start in the tray at sign-in</label>
+      <label><input type="checkbox" id="notifications"> Show Windows notifications</label>
+      <small>Get a count when a new question or possible approval appears. Chat titles stay private.</small>
+      <label><input type="checkbox" id="keepTop"> Always on top</label>
+      <label><input type="checkbox" id="smallView"> Compact view</label>
+      <small>Minimize or close the window to keep monitoring in the system tray. Click its icon to return. A red question mark means a conversation may need you.</small>
+      <div class="desktop-actions"><button id="tray">Hide in tray</button><button id="quit">Exit Calico</button></div>
+    </section>
     <section class="update-panel" aria-label="Software updates">
       <div><b id="build">Calico Active Conversations</b><button id="checkUpdates">Check now</button></div>
       <label><input type="checkbox" id="automatic"> Install verified updates automatically</label>
@@ -79,8 +91,8 @@
     <p><b>Close for now</b> hides a task from Active. The conversation keeps running if Codex is working. Your folders, chat history and archives stay as they are.</p>
     <p><b>Search</b> looks across all unarchived local Codex chats by title or project. Click a title to open it in Codex and add it to Active, or use Add or Reopen to keep it here without opening it.</p>
     <p><b>A red question mark</b> means Codex asked a question or an approval check has been open for at least 30 seconds. Click the title to respond in Codex. A slow automatic review can also trigger this cue, and some prompts may leave no local signal.</p>
-    <p><b>Green bars</b> show a turn in progress with no visible request. Click either count to filter. The board checks local status every second while visible.</p>
-    <p><b>Appearance</b> · Click the sun for light mode or the moon for dark mode. This browser remembers your choice.</p>
+    <p><b>Green bars</b> show a turn in progress with no visible request. Click either count to filter. The desktop app checks local status every second, including in the tray.</p>
+    <p><b>Appearance</b> · Click the sun for light mode or the moon for dark mode. The board remembers your choice.</p>
   </dialog>
 </body>
 </html>

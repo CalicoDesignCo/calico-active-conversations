@@ -391,6 +391,50 @@ def session_key():
     return key
 
 
+def desktop_reply(board, updater, cmd):
+    """One request over the private child process pipes. Never accept paths or URLs."""
+    action = cmd.get("action")
+    args = {}
+    if action in ("open", "close", "add"):
+        key = cmd.get("id")
+        if not isinstance(key, str) or not ID.fullmatch(key):
+            raise ValueError("Invalid conversation")
+        args = dict(action=action, key=key, seen=cmd.get("activity"))
+    elif action in ("enable", "disable", "check"):
+        updater.request(action)
+    elif action not in ("poll", "status"):
+        raise ValueError("Invalid action")
+    result = board.snapshot(**args)
+    active = [r for r in result["rows"] if r["state"] == "active"]
+    result["pending"] = [r["id"] + "/" + r["waiting"] for r in active if r["waiting"]]
+    result["running"] = sum(r["working"] for r in active)
+    result["updates"] = updater.status()
+    if action == "status":
+        del result["rows"]
+    return result
+
+
+def desktop():
+    migrate()
+    board = Board()
+    updater = Updater(STATE.parent)
+    next_check = 0
+    for line in sys.stdin:
+        try:
+            if len(line) > 1024:
+                raise ValueError("Bad request")
+            if time.monotonic() >= next_check:
+                updater.request()
+                next_check = time.monotonic() + 1800
+            result = desktop_reply(board, updater, json.loads(line))
+        except LookupError as exc:
+            result = {"error": str(exc) if type(exc) is LookupError else "Refresh and try again."}
+        except (OSError, sqlite3.Error, ValueError, AttributeError, TypeError):
+            result = {"error": "Could not read the local board. Check Codex and try again."}
+        result["updating"] = updater.status()["busy"]
+        print(json.dumps(result, ensure_ascii=True, separators=(",", ":")), flush=True)
+
+
 def run():
     show = "--serve" not in sys.argv
     migrate()
@@ -444,8 +488,17 @@ if __name__ == "__main__":
             db.execute("SELECT 1")
         sys.exit(0 if all((HERE / f).is_file() for f in
             ("index.html","board.js","style.css","mark.svg","VerifyRelease.exe","pythonw.exe")) else 1)
+    if "--desktop" in sys.argv:
+        desktop()
+        sys.exit(0)
     try:
-        run()
+        # 1.0.x shortcuts and the previous updater start board.py, sometimes
+        # with --serve. Hand either invocation to the new single-instance app.
+        host = HERE / "CalicoActiveConversations.exe"
+        if host.is_file():
+            subprocess.Popen([str(host)], cwd=HERE, creationflags=subprocess.CREATE_NO_WINDOW)
+        else:
+            run()
     except Exception as exc:
         if os.name == "nt" and "--serve" not in sys.argv:
             import ctypes

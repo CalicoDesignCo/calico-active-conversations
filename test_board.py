@@ -80,6 +80,24 @@ class BoardTest(unittest.TestCase):
         self.event(72, "codex_core::session::handlers", 'operation="resolve_elicitation"')
         self.check_signal()
 
+    def test_desktop_status_and_tasks(self):
+        from updates import Updater
+        updater = Updater(self.state.parent)
+        call = lambda action, **extra: board.desktop_reply(self.board, updater, dict(action=action, **extra))
+        self.assertEqual(call("status")["running"], 1)
+        self.event(74, "codex_guardian_v2::async_scorer::approval",
+                   'tool.call_id="call_A" reviewing approval private fixture')
+        status = call("status")
+        self.assertNotIn("rows", status)
+        self.assertNotIn("private fixture", json.dumps(status))
+        self.assertEqual(status["pending"], [IDS[0]+"/approval"])
+        self.assertEqual(call("close", id=IDS[0], activity=self.now)["pending"], [])
+        self.assertEqual(call("add", id=IDS[0])["pending"], status["pending"])
+        self.assertRaises(ValueError, call, "open", id="file:///wrong")
+        self.assertRaises(ValueError, call, "launch")
+        self.event(2, "codex_core::session::handlers", 'operation="resolve_elicitation"')
+        self.assertEqual(call("poll")["pending"], [])
+
     def test_review_grace_completion_and_scope(self):
         review = "codex_guardian_v2::async_scorer::approval"
         marker = 'call_id="call_A" reviewing approval'

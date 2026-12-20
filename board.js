@@ -10,6 +10,10 @@ root.dataset.theme = readTheme();
 document.addEventListener("DOMContentLoaded", startBoard, {once:true});
 
 function startBoard() {
+  const bridge=location.origin==="https://calico.invalid" && window.chrome?.webview;
+  const notify=command=>{if(bridge)bridge.postMessage(command);};
+  const calls=new Map();
+  let next=0;
   const session = "calico-active-session";
   if (/^#[a-zA-Z0-9_-]{43}$/.test(location.hash)) {
     sessionStorage.setItem(session,location.hash.slice(1));
@@ -19,6 +23,8 @@ function startBoard() {
   let installed="";
   const $ = selector => document.querySelector(selector);
   const paths = {
+    compact: "M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1M14 3v18",
+    pin: "m15 3 6 6-3 1-4 5-.5 4.5-9-9L9 10l5-4 1-3ZM9 15l-6 6",
     sun: "M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42",
     moon: "M20.8 14A9.2 9.2 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z",
     refresh: "M20 11a8 8 0 1 0-2 6M20 4v7h-7",
@@ -47,6 +53,7 @@ function startBoard() {
   const themeButton = $("#theme");
   function showTheme(theme) {
     root.dataset.theme = theme;
+    notify(theme);
     const dark = theme === "dark";
     themeButton.replaceChildren(icon(dark ? "sun" : "moon"));
     themeButton.title = dark ? "Switch to light mode" : "Switch to dark mode";
@@ -252,6 +259,15 @@ function startBoard() {
     el.title=good?"Updated at "+new Date().toLocaleTimeString():"Retrying automatically";
   }
   async function api(data) {
+    if (bridge) return new Promise((resolve,reject)=>{
+      const seq=++next;
+      const timer=setTimeout(()=>{calls.delete(seq);reject(new Error("The local reader did not respond."));},15000);
+      calls.set(seq,value=>{
+        clearTimeout(timer);calls.delete(seq);
+        if(value.error) reject(new Error(value.error)); else resolve(value);
+      });
+      notify(JSON.stringify({seq,...(data||{action:"poll"})}));
+    });
     const headers={"X-Board":access};
     const options={headers,cache:"no-store",signal:AbortSignal.timeout(8000)};
     if (data) {
@@ -273,7 +289,8 @@ function startBoard() {
     $("#checkUpdates").disabled=u.busy;
     $("#automatic").checked=u.automatic;
     $("#automatic").disabled=u.busy;
-    if ($("#updateState").textContent!==u.message) $("#updateState").textContent=u.message;
+    const updateText=/^Version [0-9.]+ installed\.$/.test(u.message)?"Version "+installed+" installed.":u.message;
+    if ($("#updateState").textContent!==updateText) $("#updateState").textContent=updateText;
     rows=data.rows; loaded=true;
     $(".panel").setAttribute("aria-busy","false");
     live(true); warn(data.warnings.join(" ")); render();
@@ -324,6 +341,45 @@ function startBoard() {
   $("#version").onclick=()=>workHelp.showModal();
   $("#checkUpdates").onclick=()=>act({},"check");
   $("#automatic").onchange=e=>act({},e.target.checked?"enable":"disable");
+  if(bridge){
+    $("#desktop").hidden=$("#compact").hidden=$("#pin").hidden=false;
+    $("#help").title="Settings & help";
+    $("#help").setAttribute("aria-label",$("#help").title);
+    for(const id of ["pin","compact","tray","quit"]){
+      $("#"+id).onclick=()=>{if(id==="tray"||id==="quit")workHelp.close();notify(id);};
+    }
+    const inputs={notifications:"notifications",startup:"startup",pin:"keepTop",compact:"smallView"};
+    for(const [key,id] of Object.entries(inputs))$("#"+id).onchange=()=>notify(key);
+    bridge.addEventListener("message",({data})=>{
+      if(data.options){
+        for(const [key,id] of Object.entries(inputs))$("#"+id).checked=data.options[key];
+        for(const id of ["pin","compact"])$("#"+id).setAttribute("aria-pressed",String(data.options[id]));
+        root.classList.toggle("compact",data.options.compact);
+        $("#compact").title=data.options.compact?"Restore full window":"Compact view";
+        $("#pin").title=data.options.pin?"Turn off always on top":"Always on top";
+        return;
+      }
+      if(data.notice){toast(data.notice);return;}
+      if(data.seq){calls.get(data.seq)?.(data.result);return;}
+      if(!data.result||mutating)return;
+      if(data.result.error){
+        live(false);warn(data.result.error);
+        if(!loaded)$("#empty h2").textContent="Waiting for the local board";
+        else {
+          rows=rows.map(r=>({...r,working:false,waiting:null}));
+          statusFilter="";render();
+        }
+        return;
+      }
+      if(data.focusWaiting){
+        workHelp.close();search.value=project.value="";delete search.dataset.active;
+        view=prior="active";statusFilter="waiting";window.scrollTo(0,0);
+      }
+      accept(data.result);
+    });
+    notify("ready");
+    return;
+  }
   document.addEventListener("visibilitychange",()=>{if(!document.hidden) refresh();});
   window.addEventListener("focus",()=>refresh());
   setInterval(()=>{if(!document.hidden) refresh();},1000);
