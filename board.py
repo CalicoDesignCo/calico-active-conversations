@@ -1,5 +1,5 @@
 """A private, read-only view of local Codex chat metadata with independent task state."""
-from contextlib import closing
+from contextlib import closing, ExitStack
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -32,6 +32,10 @@ ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 LOCK = RLock()
 # Most approval reviews finish automatically. Only flag one that stays open.
 REVIEW_GRACE_MS = 30_000
+# A tool waiting without a result may be blocked on a connector permission.
+# Neither a pause nor a lack of recorded activity proves that a prompt exists.
+WAIT_CHECK_MS = 90_000
+QUIET_CHECK_MS = 5 * 60_000
 
 
 def now_ms():
@@ -88,6 +92,9 @@ def pending_review(logs, key, turn, started):
         WITH recent AS (
             SELECT ts, ts_nanos, id, target, feedback_log_body AS body
             FROM logs WHERE thread_id=? AND ts>=?
+                AND target IN ('codex_guardian_v2::async_scorer::approval',
+                    'codex_core::tools::parallel','codex_core::session::handlers',
+                    'codex_core::stream_events_utils')
             ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 128
         )
         SELECT ts, CASE
@@ -108,9 +115,7 @@ def pending_review(logs, key, turn, started):
             substr(body, instr(body, 'call_id="') + 9,
                    instr(substr(body, instr(body, 'call_id="') + 9), '"') - 1)
         END AS call_id
-        FROM recent WHERE target IN ('codex_guardian_v2::async_scorer::approval',
-            'codex_core::tools::parallel','codex_core::session::handlers',
-            'codex_core::stream_events_utils')
+        FROM recent
         ORDER BY ts DESC, ts_nanos DESC, id DESC
         """, (key, started, "turn_id=" + turn))
     finished = set()
@@ -128,27 +133,89 @@ def pending_review(logs, key, turn, started):
     return None
 
 
+def last_item_time(history, key, turn, columns):
+    # Use indexed turn metadata. Some Codex versions omit one or more clocks.
+    clocks = [name for name in ("created_at_ms", "started_at_ms", "completed_at_ms") if name in columns]
+    if not clocks:
+        return None
+    fields = ",".join("max(" + name + ")" for name in clocks)
+    row = history.execute("SELECT " + fields + " FROM thread_items WHERE thread_id=? AND turn_id=?",
+                          (key, turn)).fetchone()
+    return max((v for v in row if isinstance(v, int) and v > 0), default=None)
+
+
+def check_signal(logs, key, turn, started, item_time, now):
+    # Ignore housekeeping (indexing and reads from the UI). Only work on this
+    # turn or an explicit answer advances the clock. Do not return any log text.
+    event = logs.execute("""
+        SELECT ts, target='codex_core::stream_events_utils' AND
+                    (instr(feedback_log_body, 'tool_name="wait"') > 0 OR
+                     instr(feedback_log_body, 'tool_name="js"') > 0) AS wait_request
+        FROM logs
+        WHERE thread_id=? AND ts>=? AND (
+            (target IN ('codex_core::stream_events_utils','codex_core::tools::parallel',
+                        'codex_guardian_v2::async_scorer::approval')
+             AND instr(feedback_log_body, ?) > 0)
+            OR (target='codex_core::session::handlers' AND
+                (instr(feedback_log_body, 'operation="resolve_elicitation"') OR
+                 instr(feedback_log_body, 'operation="exec_approval"') OR
+                 instr(feedback_log_body, 'operation="patch_approval"') OR
+                 instr(feedback_log_body, 'operation="user_input_answer"')))
+        ) ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1
+        """, (key, started, "turn_id=" + turn)).fetchone() if logs is not None else None
+    if not item_time and not event:
+        return None
+    # A tool completion and the next wait can be recorded in the same second.
+    seen = max(started * 1000, item_time or 0, event[0] * 1000 if event else 0)
+    if event and event[1] and seen // 1000 == event[0] and now - seen >= WAIT_CHECK_MS:
+        return {"reason":"tool", "since":seen}
+    if now - seen >= QUIET_CHECK_MS:
+        return {"reason":"quiet", "since":seen}
+    return None
+
+
 def waiting_signals(home, history, latest, warnings):
     running = {key: last for key, last in latest.items() if last["status"] == "inProgress"}
-    waiting = {}
+    waiting, checks = {}, {}
     if not running:
-        return waiting
+        return waiting, checks
     try:
         for key, last in running.items():
             if has_question(history, key, last["turn_id"]):
                 waiting[key] = "question"
     except sqlite3.Error:
         warnings.append("Question indicators are temporarily unavailable.")
-    try:
-        with read_db(versioned(home, "logs")) as logs:
-            for key, last in running.items():
-                if key not in waiting and isinstance(last["turn_id"], str) and last["turn_id"]:
-                    signal = pending_review(logs, key, last["turn_id"], last["started_at"])
+    with ExitStack() as readers:
+        try:
+            logs = readers.enter_context(read_db(versioned(home, "logs")))
+        except (sqlite3.Error, OSError):
+            warnings.append("Approval indicators are temporarily unavailable.")
+            logs = None
+        columns = {r["name"] for r in history.execute("PRAGMA table_info(thread_items)")}
+        now = now_ms()
+        for key, last in running.items():
+            turn, started = last["turn_id"], last["started_at"]
+            if key in waiting or not isinstance(turn, str) or not turn:
+                continue
+            if logs is not None:
+                try:
+                    signal = pending_review(logs, key, turn, started)
+                except sqlite3.Error:
+                    warnings.append("Approval indicators are temporarily unavailable.")
+                    logs = None
+                else:
                     if signal:
                         waiting[key] = signal
-    except (sqlite3.Error, OSError):
-        warnings.append("Approval indicators are temporarily unavailable.")
-    return waiting
+                        continue
+            if not isinstance(started, int) or now - started * 1000 < WAIT_CHECK_MS:
+                continue
+            item_time = last_item_time(history, key, turn, columns)
+            if item_time and now - item_time < WAIT_CHECK_MS:
+                continue
+            check = check_signal(logs, key, turn, started, item_time, now)
+            if check:
+                checks[key] = check
+    return waiting, checks
 
 
 def conversations(home):
@@ -166,7 +233,7 @@ def conversations(home):
     except (sqlite3.Error, OSError, ValueError, AttributeError, TypeError):
         labels = {}
         warnings.append("Showing folder names while project names are unavailable.")
-    latest, waiting = {}, {}
+    latest, waiting, checks = {}, {}, {}
     try:
         with read_db(versioned(home, "thread_history")) as history:
             history.execute("BEGIN")
@@ -178,7 +245,7 @@ def conversations(home):
                 if last:
                     latest[row["id"]] = last
             if has_turn:
-                waiting = waiting_signals(home, history, latest, warnings)
+                waiting, checks = waiting_signals(home, history, latest, warnings)
             else:
                 warnings.append("Waiting indicators require a newer Codex history format.")
     except (sqlite3.Error, OSError):
@@ -194,10 +261,61 @@ def conversations(home):
         project = row["project"] or labels.get(key) or (None if dated else cwd.name) or "No project"
         last = latest.get(key)
         activity = max(row["activity"], row["created"], ((last["started_at"] or 0) * 1000 if last else 0))
-        working = bool(last and last["status"] == "inProgress" and key not in waiting)
+        working = bool(last and last["status"] == "inProgress" and key not in waiting and key not in checks)
         result.append(dict(id=key, name=name, project=project, activity=activity,
-                           working=working, waiting=waiting.get(key)))
+                           working=working, waiting=waiting.get(key), check=checks.get(key)))
     return result, warnings
+
+
+SECTION_ACTIONS = ("create_section", "rename_section", "remove_section", "collapse_section", "reorder_section")
+
+
+def board_command(data):
+    """Use the same limited board operations for the desktop and local browser."""
+    action = data["action"]
+    if action in SECTION_ACTIONS:
+        return dict(action=action, section=data.get("section"), name=data.get("name"),
+                    position=data.get("position"), collapsed=data.get("collapsed"))
+    if action not in ("open", "close", "add", "move_chat") or not ID.fullmatch(data["id"]):
+        raise ValueError("Invalid conversation")
+    return dict(action=action, key=data["id"], seen=data.get("activity"), section=data.get("section"))
+
+
+def edit_sections(state, action, section, name, position, collapsed):
+    sections = state.setdefault("sections", [])
+    current = next((s for s in sections if s["id"] == section), None)
+    if action == "collapse_section":
+        if not isinstance(collapsed, bool):
+            raise ValueError("Invalid collapse state")
+        if section == "":
+            state["activeCollapsed"] = collapsed
+            return
+    if action != "create_section" and current is None:
+        raise LookupError("This section is no longer available.")
+    if action in ("create_section", "rename_section"):
+        name = name.strip() if isinstance(name, str) else ""
+        if not name or len(name) > 64 or re.search(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]", name):
+            raise LookupError("Enter a section name between 1 and 64 characters.")
+        if name.casefold() == "active" or any(
+                s is not current and s["name"].casefold() == name.casefold() for s in sections):
+            raise LookupError("That section name is already in use.")
+        if current is None:
+            sections.append(dict(id=secrets.token_hex(16), name=name, collapsed=False))
+        else:
+            current["name"] = name
+    elif action == "collapse_section":
+        current["collapsed"] = collapsed
+    elif action == "reorder_section":
+        if type(position) is not int or not 0 <= position < len(sections):
+            raise LookupError("That section position is no longer available.")
+        sections.remove(current)
+        sections.insert(position, current)
+    elif action == "remove_section":
+        sections.remove(current)
+        if not sections:
+            state.pop("activeCollapsed", None)
+        state["placements"] = {key: p for key, p in state.get("placements", {}).items()
+                               if p["section"] != section}
 
 
 class Board:
@@ -225,12 +343,16 @@ class Board:
         self.save(state)
         return state
 
-    def snapshot(self, action=None, key=None, seen=None, launch=None):
+    def snapshot(self, action=None, key=None, seen=None, launch=None, *,
+                 section=None, name=None, position=None, collapsed=None):
         with LOCK:
             rows, warnings = conversations(self.home)
             state = self.load()
             changes = state["changes"]
-            if action:
+            if action in SECTION_ACTIONS:
+                edit_sections(state, action, section, name, position, collapsed)
+                self.save(state)
+            elif action:
                 row = next((r for r in rows if r["id"] == key), None)
                 if row is None:
                     raise LookupError("This chat is no longer available.")
@@ -240,16 +362,30 @@ class Board:
                     (launch or os.startfile)("codex://threads/" + key)
                 if action == "close":
                     changes[key] = {"closed": row["activity"], "at": now_ms()}
-                elif action in ("add", "open"):
+                    state.get("placements", {}).pop(key, None)
+                elif action in ("move_chat", "add", "open"):
                     mark = changes.get(key, {})
-                    if row["activity"] <= mark.get("closed", -1) or (not mark and row["activity"] < state["start"]):
-                        changes[key] = {"added": now_ms()}
-                    else:
+                    adding = (row["activity"] <= mark.get("closed", -1)
+                              or (not mark and row["activity"] < state["start"]))
+                    if action == "move_chat":
+                        if seen != row["activity"]:
+                            raise LookupError("New activity arrived. Review the chat before moving it.")
+                        if section != "" and not any(s["id"] == section for s in state.get("sections", [])):
+                            raise LookupError("This section is no longer available.")
+                        if section:
+                            state.setdefault("placements", {})[key] = dict(section=section, activity=seen)
+                        else:
+                            state.get("placements", {}).pop(key, None)
+                    elif not adding:
                         action = None
+                    if adding:
+                        changes[key] = {"added": now_ms()}
                 else:
                     raise ValueError("Unknown action")
                 if action:
                     self.save(state)
+            sections = state.get("sections", [])
+            section_ids = {s["id"] for s in sections}
             for row in rows:
                 mark = changes.get(row["id"], {})
                 if row["activity"] <= mark.get("closed", -1):
@@ -260,7 +396,12 @@ class Board:
                     row["state"] = "older"
                 row["order"] = (mark["at"] if row["state"] == "closed"
                                 else max(row["activity"], mark.get("added", 0)))
-            return {"rows": rows, "warnings": warnings}
+                placement = state.get("placements", {}).get(row["id"])
+                if (row["state"] == "active" and placement and placement["section"] in section_ids
+                        and row["activity"] <= placement["activity"]):
+                    row["section"] = placement["section"]
+            return {"rows": rows, "warnings": warnings, "sections": sections,
+                    "activeCollapsed": state.get("activeCollapsed", False)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -328,7 +469,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({}, 403)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 512:
+            if not 0 < size <= 2048:
                 raise ValueError
             data = json.loads(self.rfile.read(size))
             if data["action"] in ("enable","disable","check"):
@@ -337,11 +478,10 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:
                     return self.reply({"error":"Could not save update preference."},503)
                 return self.api()
-            if data["action"] not in ("close", "add", "open") or not ID.fullmatch(data["id"]):
-                raise ValueError
+            args = board_command(data)
         except (KeyError, TypeError, ValueError):
             return self.reply({}, 400)
-        self.api(action=data["action"], key=data["id"], seen=data.get("activity"))
+        self.api(**args)
 
 
 class Server(ThreadingHTTPServer):
@@ -395,22 +535,20 @@ def desktop_reply(board, updater, cmd):
     """One request over the private child process pipes. Never accept paths or URLs."""
     action = cmd.get("action")
     args = {}
-    if action in ("open", "close", "add"):
-        key = cmd.get("id")
-        if not isinstance(key, str) or not ID.fullmatch(key):
-            raise ValueError("Invalid conversation")
-        args = dict(action=action, key=key, seen=cmd.get("activity"))
-    elif action in ("enable", "disable", "check"):
+    if action in ("enable", "disable", "check"):
         updater.request(action)
     elif action not in ("poll", "status"):
-        raise ValueError("Invalid action")
+        args = board_command(cmd)
     result = board.snapshot(**args)
     active = [r for r in result["rows"] if r["state"] == "active"]
     result["pending"] = [r["id"] + "/" + r["waiting"] for r in active if r["waiting"]]
+    result["pending"].extend(r["id"] + "/check" for r in active if r["check"])
     result["running"] = sum(r["working"] for r in active)
     result["updates"] = updater.status()
     if action == "status":
         del result["rows"]
+        del result["sections"]
+        del result["activeCollapsed"]
     return result
 
 
@@ -421,7 +559,7 @@ def desktop():
     next_check = 0
     for line in sys.stdin:
         try:
-            if len(line) > 1024:
+            if len(line) > 2048:
                 raise ValueError("Bad request")
             if time.monotonic() >= next_check:
                 updater.request()
@@ -505,5 +643,3 @@ if __name__ == "__main__":
             ctypes.windll.user32.MessageBoxW(0,"Could not start the board.\n"+str(exc),
                                            "Calico Active Conversations",16)
         raise
-
-

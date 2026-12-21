@@ -62,7 +62,7 @@ sealed partial class Desktop : Form {
     readonly SemaphoreSlim gate = new SemaphoreSlim(1,1);
     readonly EventWaitHandle restore;
     readonly WebView2 web = new WebView2();
-    readonly Icon normal, red;
+    readonly Icon normal, red, amber;
     readonly Label loading = new Label();
     Preferences prefs = new Preferences();
     Process child;
@@ -75,16 +75,16 @@ sealed partial class Desktop : Form {
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int attribute,ref int value,int size);
     [DllImport("shell32.dll")] static extern int SetCurrentProcessExplicitAppUserModelID(string id);
 
-    static Icon WaitingIcon() {
+    static Icon WaitingIcon(bool check=false) {
         using (var image = new Bitmap(48,48))
         using (Graphics g = Graphics.FromImage(image))
-        using (var fill = new SolidBrush(Color.FromArgb(212,31,61)))
+        using (var fill = new SolidBrush(check?Color.FromArgb(255,185,54):Color.FromArgb(212,31,61)))
         using (var font = new Font("Segoe UI",36,FontStyle.Bold,GraphicsUnit.Pixel))
         using (var format = new StringFormat { Alignment=StringAlignment.Center, LineAlignment=StringAlignment.Center }) {
             g.SmoothingMode=SmoothingMode.AntiAlias;
             g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
             g.FillEllipse(fill,0,0,47,47);
-            g.DrawString("?",font,Brushes.White,new RectangleF(0,-2,47,48),format);
+            g.DrawString(check?"!":"?",font,check?Brushes.Black:Brushes.White,new RectangleF(0,-2,47,48),format);
             IntPtr handle=image.GetHicon();
             try { using (Icon raw=Icon.FromHandle(handle)) return (Icon)raw.Clone(); }
             finally { DestroyIcon(handle); }
@@ -132,6 +132,7 @@ sealed partial class Desktop : Form {
         try { prefs=Json.Deserialize<Preferences>(File.ReadAllText(Config)) ?? new Preferences(); } catch { }
         normal = new Icon(Path.Combine(Here,"board.ico"));
         red = WaitingIcon();
+        amber = WaitingIcon(true);
         Text=Title; Icon=normal; BackColor=Color.FromArgb(16,22,27);
         AutoScaleMode=AutoScaleMode.None;
         MinimumSize=new Size(Px(376),Px(370));
@@ -298,6 +299,6 @@ sealed partial class Desktop : Form {
         quitting=true; clock.Stop(); Save();
         tray.Visible=false; tray.Dispose(); menu.Dispose();
         StopWorker();
-        web.Dispose(); red.Dispose(); normal.Dispose(); clock.Dispose();
+        web.Dispose(); red.Dispose(); amber.Dispose(); normal.Dispose(); clock.Dispose();
     }
 }

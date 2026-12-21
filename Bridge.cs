@@ -52,7 +52,7 @@ sealed partial class Desktop {
                 if (quitting || e.Source!=Page || core.Source!=Page) return;
                 try {
                     string message=e.TryGetWebMessageAsString();
-                    if (message==null || message.Length>512) return;
+                    if (message==null || message.Length>2048) return;
                     if (message=="ready") {
                         ready=true; loading.Visible=false; web.Visible=true;
                         Options(); Dispatch(null); return;
@@ -119,19 +119,25 @@ sealed partial class Desktop {
         bool reliable=!((IEnumerable)response["warnings"]).Cast<string>().Any(s=>s.Contains("indicators"));
         bool fresh=alerts.Update(keys,reliable);
         waiting=keys.Length; running=(int)response["running"];
-        string counts=waiting+" waiting · "+running+" working";
+        int checks=keys.Count(k=>k.EndsWith("/check",StringComparison.Ordinal));
+        int prompts=waiting-checks;
+        string counts=prompts+" waiting · "+(checks>0?checks+" to check · ":"")+running+" working";
         string tip="Calico · "+counts+(reliable?"":" · Limited");
         if (tray.Text!=tip) {
             tray.Text=tip;
-            status.Text=waiting>0?"View waiting ("+waiting+")":counts;
+            status.Text=waiting>0?"View alerts ("+waiting+")":counts;
             status.Enabled=waiting>0;
-            Icon=tray.Icon=waiting>0?red:normal;
+            Icon=tray.Icon=prompts>0?red:checks>0?amber:normal;
         }
         if (fresh && prefs.Notifications) {
-            string body=waiting==1?"One conversation may need your response.":waiting+" conversations may need your response.";
+            string body=checks==0 ?
+                (waiting==1?"One conversation may need your response.":waiting+" conversations may need your response.") :
+                prompts>0 ? prompts+" waiting. "+checks+" with no recent activity." :
+                checks==1 ? "One conversation has gone quiet. Check Codex for a prompt." :
+                checks+" conversations have gone quiet. Check Codex for prompts.";
 #if SMOKE
             testNotifications++;
-            if (!File.Exists(Path.Combine(Here,"test-alert"))) return;
+            if (testNotifications>1 || !File.Exists(Path.Combine(Here,"test-alert"))) return;
             body="Notification test complete. No action is needed.";
 #else
             body+=" Open the board to review.";
@@ -156,7 +162,10 @@ sealed partial class Desktop {
             var command=request ?? new Map { {"action",Visible && ready ? "poll":"status"} };
             try {
                 if (child==null || child.HasExited) { StopWorker(); StartWorker(); }
-                await child.StandardInput.WriteLineAsync(Json.Serialize(command));
+                // Keep names lossless on Windows machines with a non-UTF-8 pipe encoding.
+                string json=System.Text.RegularExpressions.Regex.Replace(Json.Serialize(command),
+                    @"[^\x00-\x7f]",m=>"\\u"+((int)m.Value[0]).ToString("x4"));
+                await child.StandardInput.WriteLineAsync(json);
                 var read=child.StandardOutput.ReadLineAsync();
                 if (await Task.WhenAny(read,Task.Delay(12000))!=read) throw new TimeoutException();
                 string line=await read;

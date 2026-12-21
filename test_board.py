@@ -133,6 +133,81 @@ class BoardTest(unittest.TestCase):
         self.write("UPDATE thread_turns SET status='completed'", (), "thread_history_1.sqlite")
         self.check_signal(None, False)
 
+    def status_row(self):
+        return next(r for r in self.board.snapshot()["rows"] if r["id"]==IDS[0])
+
+    def test_connector_wait_and_reply(self):
+        # The host can block on a connector without logging a guardian review.
+        self.event(105, "codex_core::stream_events_utils", 'tool_name="wait"')
+        self.event(1, "codex_core::history_item_count", "background indexing")
+        self.event(2, "codex_core::tools::parallel", 'call_id="other" tool call completed',turn=7)
+        row=self.status_row()
+        self.assertEqual(row["check"]["reason"],"tool")
+        self.assertIsNone(row["waiting"])
+        self.assertFalse(row["working"])
+        up=board.Updater(self.state.parent)
+        self.assertEqual(board.desktop_reply(self.board,up,{"action":"status"})["pending"],[IDS[0]+"/check"])
+        self.assertEqual(board.desktop_reply(self.board,up,dict(action="close",id=IDS[0],activity=self.now))["pending"],[])
+        self.event(1, "codex_core::session::handlers", 'operation="resolve_elicitation"')
+        self.assertIsNone(self.status_row()["check"])
+        self.assertTrue(self.status_row()["working"])
+
+    def test_wait_threshold_progress_and_completion(self):
+        self.event(80, "codex_core::stream_events_utils", 'tool_name="wait"')
+        self.assertIsNone(self.status_row()["check"])
+        self.event(5, "codex_core::tools::parallel", 'call_id="c" tool call completed')
+        self.assertIsNone(self.status_row()["check"])
+        self.write("UPDATE thread_turns SET status='completed'", (), "thread_history_1.sqlite")
+        row=self.status_row()
+        self.assertFalse(row["working"] or row["waiting"] or row["check"])
+
+    def test_computer_action_without_review(self):
+        self.event(105,"codex_core::stream_events_utils",'tool_name="js"')
+        self.event(100,"codex_guardian_v2::async_scorer::classification","Guardian classification result")
+        self.assertEqual(self.status_row()["check"]["reason"],"tool")
+        self.event(1,"codex_core::tools::parallel",'call_id="c" tool call completed')
+        self.assertIsNone(self.status_row()["check"])
+
+    def test_new_turn_does_not_inherit_quiet_alert(self):
+        self.event(114,"codex_core::stream_events_utils",'tool_name="wait"')
+        self.assertTrue(self.status_row()["check"])
+        self.write("INSERT INTO thread_turns VALUES(?,?,?,?,?)",
+                   (IDS[0],2,"inProgress",self.now//1000,IDS[7]),"thread_history_1.sqlite")
+        self.assertIsNone(self.status_row()["check"])
+
+    def test_idle_degrades_to_metadata_and_recovers(self):
+        h="thread_history_1.sqlite"
+        self.write("ALTER TABLE thread_items ADD COLUMN created_at_ms INTEGER",(),h)
+        self.write("ALTER TABLE thread_items ADD COLUMN completed_at_ms INTEGER",(),h)
+        self.write("UPDATE thread_turns SET started_at=?",(self.now//1000-1000,),h)
+        self.write("INSERT INTO thread_items VALUES(?,?,?,?,?,?,?)",
+                   (IDS[0],IDS[6],1,"mcpToolCall","{}",self.now-500000,self.now-301000),h)
+        self.write("DROP TABLE logs",(),"logs_2.sqlite")
+        self.assertEqual(self.status_row()["check"]["reason"],"quiet")
+        self.write("UPDATE thread_items SET completed_at_ms=?",(self.now-1000,),h)
+        row=self.status_row()
+        self.assertIsNone(row["check"])
+        self.assertTrue(row["working"])
+
+    def test_wait_with_recent_item_is_not_idle(self):
+        h="thread_history_1.sqlite"
+        self.event(114, "codex_core::stream_events_utils", 'tool_name="wait"')
+        self.write("ALTER TABLE thread_items ADD COLUMN created_at_ms INTEGER",(),h)
+        self.write("INSERT INTO thread_items VALUES(?,?,?,?,?,?)",
+                   (IDS[0],IDS[6],1,"mcpToolCall","{}",self.now-2000),h)
+        self.assertIsNone(self.status_row()["check"])
+
+    def test_review_survives_unrelated_noise_and_outranks_check(self):
+        self.event(116, "codex_guardian_v2::async_scorer::approval",'call_id="abc" reviewing approval')
+        self.event(100, "codex_core::stream_events_utils", 'tool_name="wait"')
+        with closing(sqlite3.connect(self.home/"logs_2.sqlite")) as db:
+            db.executemany("INSERT INTO logs VALUES (NULL,?,?,?,?,?)",
+                           [(IDS[0],self.now//1000-80,i,"indexer","background") for i in range(140)])
+            db.commit()
+        row=self.status_row()
+        self.assertEqual(row["waiting"],"approval")
+        self.assertIsNone(row["check"])
+
     def test_missing_optional_sources(self):
         self.write("DROP TABLE logs", (), "logs_2.sqlite")
         result = self.board.snapshot()
@@ -184,6 +259,96 @@ class BoardTest(unittest.TestCase):
             self.board.snapshot("open",IDS[2],launch=links.append)
         self.assertEqual(len(links),1)
 
+    def section_call(self, action, **extra):
+        return board.desktop_reply(self.board, board.Updater(self.state.parent),
+                                   dict(action=action, **extra))
+
+    def create_section(self, name="Later"):
+        return self.section_call("create_section", name=name)["sections"][-1]["id"]
+
+    def test_local_sections_upgrade_and_restart(self):
+        self.board.snapshot("close", IDS[0], self.now)
+        original = self.board.load()
+        self.assertNotIn("sections", original)
+        one = self.create_section(" Keep handy ")
+        two = self.create_section("Think about it")
+        self.section_call("rename_section", section=two, name="For later ✨")
+        self.section_call("collapse_section", section=two, collapsed=True)
+        self.section_call("collapse_section", section="", collapsed=True)
+        self.section_call("reorder_section", section=two, position=0)
+        self.board = board.Board(self.home, self.state)
+        data = self.board.snapshot()
+        self.assertEqual(data["sections"], [
+            dict(id=two, name="For later ✨", collapsed=True),
+            dict(id=one, name="Keep handy", collapsed=False)])
+        self.assertTrue(data["activeCollapsed"])
+        self.assertEqual(self.states(), {IDS[0]:"closed", IDS[1]:"older"})
+        self.assertEqual(self.board.load()["changes"], original["changes"])
+        self.assertEqual(self.board.load()["start"], original["start"])
+        self.assertNotIn("sections", self.section_call("status"))
+
+    def test_placement_and_safe_section_removal(self):
+        one = self.create_section()
+        two = self.create_section("Soon")
+        self.section_call("move_chat", id=IDS[0], section=one, activity=self.now)
+        self.board = board.Board(self.home, self.state)
+        self.assertEqual(self.status_row()["section"], one)
+        self.board.snapshot("open", IDS[0], launch=lambda _: None)
+        self.assertEqual(self.status_row()["section"], one)
+        self.section_call("move_chat", id=IDS[0], section=two, activity=self.now)
+        self.section_call("move_chat", id=IDS[1], section=one, activity=self.old)
+        self.section_call("remove_section", section=one)
+        self.assertEqual(self.status_row()["section"], two)
+        self.assertEqual(self.states()[IDS[1]], "active")
+        self.section_call("move_chat", id=IDS[0], section="", activity=self.now)
+        self.assertNotIn("section", self.status_row())
+        self.section_call("move_chat", id=IDS[0], section=two, activity=self.now)
+        self.section_call("remove_section", section=two)
+        self.assertFalse(self.board.load()["placements"])
+        self.assertEqual(self.states(), {IDS[0]:"active", IDS[1]:"active"})
+        self.assertNotIn("Chat 0", self.state.read_text())
+        with closing(sqlite3.connect(self.home / "state_5.sqlite")) as db:
+            self.assertEqual(db.execute("SELECT id,name,archived FROM threads WHERE id=?",
+                                        (IDS[0],)).fetchone(), (IDS[0], "Chat 0", 0))
+
+    def test_section_activity_and_notifications(self):
+        one = self.create_section()
+        self.section_call("move_chat", id=IDS[0], section=one, activity=self.now)
+        self.section_call("collapse_section", section=one, collapsed=True)
+        self.assertEqual(self.section_call("status")["running"], 1)
+        self.event(74, "codex_guardian_v2::async_scorer::approval", 'tool.call_id="call" reviewing approval')
+        self.assertEqual(self.section_call("status")["pending"], [IDS[0]+"/approval"])
+        self.write("UPDATE threads SET updated_at=?,name=? WHERE id=?", (self.now+2000,"Rename",IDS[0]))
+        self.assertEqual(self.status_row()["section"], one)
+        self.write("UPDATE threads SET recency_at_ms=? WHERE id=?", (self.now+5000, IDS[0]))
+        self.assertNotIn("section", self.status_row())
+        with self.assertRaises(LookupError):
+            self.section_call("move_chat", id=IDS[0], section=one, activity=self.now)
+        self.section_call("move_chat", id=IDS[0], section=one, activity=self.now+5000)
+        self.board.snapshot("close", IDS[0], self.now+5000)
+        self.section_call("remove_section", section=one)
+        self.assertEqual(self.states()[IDS[0]], "closed")
+        self.write("UPDATE thread_turns SET started_at=?", (self.now//1000+10,), "thread_history_1.sqlite")
+        self.assertEqual(self.states()[IDS[0]], "active")
+        self.assertNotIn("section", self.status_row())
+
+    def test_section_validation(self):
+        one = self.create_section()
+        saved = self.state.read_bytes()
+        for name in ["", "   ", "x"*65, " active ", "LATER", "a\nb", None, 3]:
+            with self.assertRaises(LookupError):
+                self.create_section(name)
+        for action, args in [
+                ("remove_section", dict(section="")),
+                ("reorder_section", dict(section=one, position=-1)),
+                ("reorder_section", dict(section=one, position=1)),
+                ("collapse_section", dict(section=one, collapsed="false")),
+                ("move_chat", dict(section="missing", id=IDS[0], activity=self.now)),
+                ("move_chat", dict(section=one, id=IDS[2], activity=self.now))]:
+            with self.assertRaises((LookupError, ValueError)):
+                self.section_call(action, **args)
+        self.assertEqual(saved, self.state.read_bytes())
+
     def test_readonly(self):
         with board.read_db(self.home / "state_5.sqlite") as db:
             self.assertEqual(db.execute("PRAGMA query_only").fetchone()[0],1)
@@ -221,4 +386,3 @@ class BoardTest(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
-

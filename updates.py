@@ -172,4 +172,3 @@ class Updater:
                 self.save()
             except OSError:
                 pass
-

@@ -14,6 +14,15 @@ Active begins with today's conversations. A new message or scheduled run brings 
 
 Green bars show work in progress. A white question mark on red marks a question or a possible approval prompt. Waiting tasks come first in the default Active view. Click a status count to filter, then open the chat to respond in Codex. The board refreshes every second, including in the tray. Use the sun or moon to switch themes. The desktop window stores its own theme and defaults to dark.
 
+## Organize the board
+
+Choose **Add section** to the right of **All chats**. Give it a name such as “Top of mind” or “For later”. Your sections appear beneath the fixed Active section. The Active tab counts all conversations on the board, and each section has its own count.
+
+- Drag a conversation into a section or back to Active. You can drop onto collapsed headers. Click the six-dot grip to choose a destination without dragging. You can also use the grip in All chats or Closed to put an older chat on the board.
+- Drag a section by its header to change the order. Use its gear to rename it, move it up or down, or remove it after confirmation. Removing a section returns its conversations to Active and leaves Codex unchanged.
+- Select a chevron to collapse or expand a section. The board remembers your sections and their order and visibility on this PC. Waiting, check and working counts remain visible on collapsed headers. Click a status count above the board to see matching conversations across all sections.
+- Starting a new turn, including an automation, brings a conversation back to the top section. Opening the conversation alone keeps it in place. Closing it removes it from its section until you move it back.
+
 ## Desktop controls
 
 - Select the split-window icon for **Compact view** and the pushpin for **Always on top**. Both settings persist across restarts.
@@ -22,7 +31,9 @@ Green bars show work in progress. A white question mark on red marks a question 
 - The red tray question mark reflects all waiting tasks in Active, even when a filter hides them. Windows notifications show a count without chat titles. Click one to see waiting tasks. Do Not Disturb and Windows notification settings can affect delivery.
 - Startup and notifications default to on. Compact view and always on top default to off.
 
-The board looks for structured questions in the running turn since your last reply. It also looks for unresolved approval reviews and gives automatic reviews 30 seconds to finish. These are local cues. Slow tools may trigger a reminder, and some prompts may leave no detectable event. The board cannot answer or grant permissions.
+The board looks for structured questions in the running turn since your last reply. It also looks for unresolved approval reviews and gives automatic reviews 30 seconds to finish. The board cannot answer or grant permissions.
+
+Some connector and computer approvals appear only in Codex's live session. An amber exclamation mark flags a tool wait or computer action with no new recorded progress for 90 seconds, or a running task with no recorded progress for five minutes. It means **check the conversation**, since a slow task can also go quiet. New activity or completion clears the alert. The red question mark has priority over amber. Only tasks in Active contribute to tray alerts and notifications.
 
 ## Updates
 
@@ -44,6 +55,10 @@ The checked-in public key verifies official Calico releases. The maintainer uses
 
 The build also verifies the Microsoft.Web.WebView2 1.0.4402.50 NuGet archive. Pass -WebViewZip to use a cached copy. Run setup with /S /VERIFYONLY for a temporary startup check. For synthetic testing, run compile.ps1 -BuildDir <build folder> -Smoke and then python -B smoke.py <build folder>. The --alert option sends one labeled Windows test notification.
 
+## Version 1.1.1
+
+Added amber alerts for quiet conversations in the dashboard, status filters, system tray and Windows notifications. Unrelated log activity no longer pushes approval events out of the recent review window.
+
 ## Version 1.1.0
 
 Added a desktop window, compact view, always on top, tray monitoring, Windows notifications and automatic startup at sign-in.
@@ -57,4 +72,3 @@ Added a red question mark, a waiting count and filter, and priority for conversa
 First Windows installer with automatic GitHub updates, a searchable task list, project filtering, working indicators and dark mode.
 
 Independent software by Calico Design Co. See [NOTICE.txt](NOTICE.txt) for redistribution information.
-

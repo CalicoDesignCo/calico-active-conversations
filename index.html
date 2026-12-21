@@ -29,6 +29,9 @@
         <button id="waiting" aria-pressed="false" hidden>
           <span aria-hidden="true">?</span><span id="needs" aria-live="polite"></span>
         </button>
+        <button id="check" aria-pressed="false" hidden>
+          <span aria-hidden="true">!</span><span id="checks" aria-live="polite"></span>
+        </button>
         <button id="working" aria-pressed="false" hidden>
           <span class="waves" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           <span id="running"></span>
@@ -57,17 +60,47 @@
       <button data-view="active" aria-pressed="true">Active <span>0</span></button>
       <button data-view="closed" aria-pressed="false">Closed <span>0</span></button>
       <button data-view="all" aria-pressed="false">All chats <span>0</span></button>
+      <button id="newSection" data-icon="add" title="Add section" aria-label="Add section" aria-haspopup="dialog"><b>Add section</b><b>Section</b></button>
     </nav>
     <div id="warning" role="alert" hidden></div>
     <section aria-label="Conversations" class="panel" aria-busy="true">
       <div class="columns" aria-hidden="true"><span>Conversation</span><span>Project</span><span>Last activity</span><span></span></div>
-      <ul id="rows"></ul>
+      <div id="rows"></div>
       <div id="empty"><h2>Loading conversations…</h2><p></p><button hidden>Show all chats</button></div>
     </section>
     <footer><span id="count" aria-live="polite"></span><button id="version">Calico Design Co.</button><span class="private"><span data-icon="lock"></span> Chats stay local</span></footer>
   </main>
   <div class="toast" hidden role="status"><span></span><button>Undo</button></div>
-  <dialog aria-labelledby="about">
+  <dialog id="sectionDialog" aria-labelledby="sectionTitle">
+    <form id="sectionForm">
+      <button type="button" class="icon dismiss" data-icon="close" aria-label="Dismiss"></button>
+      <h2 id="sectionTitle">Add section</h2>
+      <div id="sectionFields">
+        <label for="sectionName">Section name</label>
+        <input type="text" maxlength="64" id="sectionName" placeholder="For later" autocomplete="off" required>
+        <p id="sectionHint">Drag conversations here to keep them handy. A new message or automation brings them back to Active.</p>
+        <div id="orderControls" hidden>
+          <button type="button" id="moveEarlier" data-icon="chevron">Move up</button>
+          <button type="button" id="moveLater" data-icon="chevron">Move down</button>
+        </div>
+      </div>
+      <p id="sectionWarning" hidden></p>
+      <p class="failure" role="alert" hidden></p>
+      <div class="dialogActions">
+        <button type="button" id="removeSection" class="danger" hidden>Remove section</button>
+        <button type="button" class="cancel">Cancel</button>
+        <button type="submit" class="primary">Add section</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="moveDialog" aria-labelledby="moveTitle">
+    <button type="button" class="icon dismiss" data-icon="close" aria-label="Dismiss"></button>
+    <h2 id="moveTitle">Move conversation</h2>
+    <p id="moveName"></p>
+    <div id="destinations"></div>
+    <p class="failure" role="alert" hidden></p>
+  </dialog>
+  <dialog id="helpDialog" aria-labelledby="about">
     <button class="icon" id="done" data-icon="close" aria-label="Dismiss"></button>
     <img width="40" height="40" src="/mark.svg" alt="">
     <h2 id="about">Settings &amp; help</h2>
@@ -75,7 +108,7 @@
       <b>Windows</b>
       <label><input type="checkbox" id="startup"> Start in the tray at sign-in</label>
       <label><input type="checkbox" id="notifications"> Show Windows notifications</label>
-      <small>Get a count when a new question or possible approval appears. Chat titles stay private.</small>
+      <small>Get a count for new questions, possible approvals and quiet tasks. Chat titles stay private.</small>
       <label><input type="checkbox" id="keepTop"> Always on top</label>
       <label><input type="checkbox" id="smallView"> Compact view</label>
       <small>Minimize or close the window to keep monitoring in the system tray. Click its icon to return. A red question mark means a conversation may need you.</small>
@@ -88,10 +121,12 @@
       <output id="updateState" aria-live="polite"></output>
     </section>
     <p><b>Active</b> started with the chats you used on the first day. New conversations and new messages in old chats bring them here automatically, even after a restart.</p>
+    <p><b>Sections</b> keep chats together below Active. Select Add section, then drag a chat by its grip or click the grip to choose a destination. Drag section headers to reorder them. Use the chevron to collapse a section and the gear to rename or remove it. Removing a section returns its chats to Active. New activity also brings a chat back to the top section.</p>
     <p><b>Close for now</b> hides a task from Active. The conversation keeps running if Codex is working. Your folders, chat history and archives stay as they are.</p>
     <p><b>Search</b> looks across all unarchived local Codex chats by title or project. Click a title to open it in Codex and add it to Active, or use Add or Reopen to keep it here without opening it.</p>
     <p><b>A red question mark</b> means Codex asked a question or an approval check has been open for at least 30 seconds. Click the title to respond in Codex. A slow automatic review can also trigger this cue, and some prompts may leave no local signal.</p>
-    <p><b>Green bars</b> show a turn in progress with no visible request. Click either count to filter. The desktop app checks local status every second, including in the tray.</p>
+    <p><b>An amber exclamation mark</b> means a tool wait has had no recorded progress for 90 seconds or a running task has been quiet for five minutes. Open the chat to check for a missed prompt. Long-running work can also go quiet. The alert clears when progress resumes.</p>
+    <p><b>Green bars</b> show a turn in progress with no visible request. Click a count to filter. The desktop app checks local status every second, including in the tray.</p>
     <p><b>Appearance</b> · Click the sun for light mode or the moon for dark mode. The board remembers your choice.</p>
   </dialog>
 </body>

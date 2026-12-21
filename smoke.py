@@ -22,25 +22,27 @@ try:
         unit.insert(i,unit.now-1000*60*i)
     for n,name,project in [(0,"Review launch checklist","Studio"),(4,"Prepare the weekly report","Analytics"),(5,"Refresh the spring menu","Creative"),(7,"Update the homepage","Studio")]:
         unit.write("UPDATE threads SET name=?,cwd=? WHERE id=?",(name,project,IDS[n]))
-    unit.event(70,"codex_guardian_v2::async_scorer::approval",'tool.call_id="A" test fixture')
     shutil.copytree(unit.home,home)
 finally:
     unit.doCleanups()
 print("Test folder:",dest.name,flush=True)
 if "--alert" in sys.argv:
     (dest/"test-alert").touch()
-def event(target,msg):
+def event(target,msg,age):
     with sqlite3.connect(home/"logs_2.sqlite") as db:
-        db.execute("INSERT INTO logs VALUES(NULL,?,?,?,?,?)",(IDS[0],int(time.time())-45,0,target,"turn_id="+IDS[6]+" "+msg))
+        db.execute("INSERT INTO logs VALUES(NULL,?,?,?,?,?)",(IDS[0],int(time.time())-age,0,target,"turn_id="+IDS[6]+" "+msg))
     db.close()
 p=subprocess.Popen([str(dest/"Smoke.exe"),"--startup"],cwd=dest)
 done=set()
 start=time.monotonic()
 try:
     while p.poll() is None and time.monotonic()-start<80:
-        for marker,target,message in [("question","codex_guardian_v2::async_scorer::approval",'call_id="A" reviewing approval'),("answer","codex_core::session::handlers",'operation="resolve_elicitation"')]:
+        for marker,target,message,age in [
+            ("quiet","codex_core::stream_events_utils",'tool_name="wait"',105),
+            ("question","codex_guardian_v2::async_scorer::approval",'call_id="A" reviewing approval',45),
+            ("answer","codex_core::session::handlers",'operation="resolve_elicitation"',0)]:
             if marker not in done and (dest/marker).exists():
-                event(target,message);done.add(marker)
+                event(target,message,age);done.add(marker)
         time.sleep(.15)
 finally:
     if p.poll() is None:
