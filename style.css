@@ -382,3 +382,101 @@ dialog{max-height:92vh;scrollbar-width:thin}
   .miniSignals{gap:3px}
   .groupHead{gap:4px}
 }
+
+/* The same private editor opens under a row in every view. */
+.projectCell{display:flex;gap:6px;align-items:center;min-width:0}
+.projectCell .tag{min-width:0;flex-shrink:1}
+li .projectCell .tag,.compact li .projectCell .tag,.compact li:has(.grip) .projectCell .tag,li:has(.grip) .projectCell .tag{margin:0;max-width:100%}
+.noteButton{position:relative;flex:none;width:29px;height:29px}
+.noteButton svg{width:17px;height:17px}
+.noteButton[aria-expanded=true],.noteButton.hasNote{color:var(--green);background:var(--mint)}
+.noteButton.hasNote:after{content:"";position:absolute;top:3px;right:2px;width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 0 2px var(--mint)}
+.notepad{grid-column:1/-1;min-width:0;margin:2px 0 4px;background:var(--paper);border:1px solid var(--line);padding:12px 15px;border-radius:12px;color:var(--ink);font-size:13px;user-select:text}
+.padBar,.padBar strong,.padTools,.passFields{display:flex;align-items:center;gap:10px}
+.padBar strong{font-size:14px;font-weight:620;gap:6px}
+.padBar strong svg{height:15px;width:15px;color:var(--green)}
+.padBar{flex-wrap:wrap;gap:6px}
+.padState,.padIntro,.padTools span{color:var(--muted);font-size:12px}
+.padState{margin-left:4px}
+.padBar .padLock,.padCopy,.padSubmit{padding:6px 11px;background:var(--mint);color:var(--green);font-size:13px;white-space:nowrap}
+.padBar .padLock{margin-left:auto}
+.padSubmit{min-height:37px;color:var(--paper);background:var(--green);flex:none}
+.padCopy{flex:none}
+.padTools{flex-wrap:wrap;gap:6px}
+.padTools span{flex:1 1 185px}
+.padProtect,.padCancel{flex:none;padding:6px 9px;font-size:12px;color:var(--muted);border:1px solid var(--line)}
+.padCancel{min-height:37px}
+.padProtect:hover,.padCancel:hover{color:var(--green);background:var(--mint)}
+.padCopy:disabled{cursor:default}
+.padIntro{margin:8px 0 11px;max-width:75ch;line-height:1.5}
+.passFields{align-items:flex-end;max-width:780px}
+.passFields label{min-width:0;flex:1;font-size:12px;font-weight:600}
+.passFields input,.padEditor textarea{display:block;width:100%;border-radius:8px;background:var(--surface);border:1px solid var(--line);color:var(--ink);font:14px/1.48 "Segoe UI",system-ui,sans-serif;padding:8px 10px;user-select:text}
+.passFields input{height:37px;margin-top:4px}
+.padEditor textarea{min-height:94px;max-height:45vh;resize:vertical;overflow-wrap:anywhere;margin:10px 0 8px}
+.notepad :is(input,textarea):focus{outline:2px solid var(--green);outline-offset:1px}
+.notepad .padError{font-size:13px;color:#ae2031;margin-top:8px}
+[data-theme=dark] .notepad .padError{color:#ffacb3}
+.padTools{justify-content:space-between}
+li:has(.notepad){background:var(--surface)}
+.compact .projectCell{grid-row:2;grid-column:1;margin-left:35px;max-width:43vw;gap:4px}
+.compact li:has(.grip) .projectCell{margin-left:60px;max-width:39vw}
+.compact .notepad{grid-row:3}
+@media(max-width:700px){
+  .projectCell{grid-row:2;grid-column:1;margin-left:35px;max-width:calc(46vw - 44px);gap:3px}
+  li:has(.grip) .projectCell{margin-left:60px;max-width:calc(46vw - 67px)}
+  .noteButton{width:25px;height:26px}
+  .notepad{grid-row:3;margin-top:7px;padding:10px 11px}
+  .passFields{display:flex;flex-wrap:wrap;gap:6px}
+  .passFields label{flex-basis:100%}
+  .padTools span{flex-basis:100%}
+  .padTools .padProtect{margin-right:auto}
+  .padBar .padState{margin-left:0}
+  .padBar strong{font-size:13px}
+}
+@media(max-width:485px){
+  .padBar .padLock{padding:5px 8px}
+  .padBar .padState{font-size:11px}
+  .padTools span{font-size:11px}
+}
+@media(max-width:380px){
+  .compact li:has(.grip) .projectCell{max-width:35vw}
+  .padBar .padState{order:3;width:100%}
+}
+
+/* Keep software updates distinct from the red and amber conversation alerts. */
+#updateBadge,#newsVersion,.newsItem>span{color:var(--green);background:var(--mint)}
+#updateBadge{flex:none;height:32px;padding-inline:10px;font-size:13px;gap:6px;border-radius:9px;border:1px solid color-mix(in srgb,var(--green) 28%,transparent)}
+#updateBadge svg,#installUpdate svg{width:16px;height:16px;stroke-width:2}
+#updateBadge:hover,#installUpdate,#dismissNews{background:var(--green);color:var(--paper)}
+#software #offer{padding:13px;border-radius:9px;background:var(--mint);color:var(--green);margin-bottom:12px}
+#offer small{color:var(--ink);margin:5px 0 11px}
+#installUpdate,#dismissNews{font-size:14px;padding:9px 14px}
+#installUpdate:hover,#dismissNews:hover{filter:brightness(1.08)}
+#showNews{font-size:13px;color:var(--green);margin-top:12px}
+#showNews:hover{text-decoration:underline}
+#newsDialog{padding:26px;width:min(455px,93%);background:var(--surface)}
+.newsBrand,.newsItem{display:flex;gap:10px}
+.newsBrand{align-items:center;font-weight:650}
+#newsVersion{border-radius:6px;padding:3px 8px;font-size:12px}
+#newsTitle{font-size:26px;margin:17px 0;letter-spacing:-.8px}
+.newsItem{align-items:flex-start;margin:15px 0;gap:13px}
+.newsItem>span{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;flex:none;margin-top:1px}
+.newsItem b{font-size:15px;font-weight:625}
+.newsItem p{font-size:14px;line-height:1.5;margin:3px 0 0}
+#dismissNews{margin-top:6px;width:100%}
+@media(max-width:745px){
+  #updateBadge{width:29px;height:29px;padding:0}
+  #updateBadge span{display:none}
+  .bar:has(#updateBadge:not([hidden])) strong span{display:none}
+}
+@media(max-width:455px){
+  #newsDialog{padding:20px}
+  #newsTitle{font-size:23px;margin:12px 0}
+  .newsItem p{font-size:13px}
+  .newsItem{gap:10px;margin:13px 0}
+  #newsDialog .dismiss{right:12px;top:18px}
+}
+@media(max-width:400px){
+  .bar:has(#updateBadge:not([hidden])) strong{display:none}
+}

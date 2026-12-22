@@ -18,6 +18,7 @@ using Map = System.Collections.Generic.Dictionary<string,object>;
 
 sealed class Preferences {
     public bool Notifications = true, Pinned, Compact;
+    public string NewsRead="", Announced="";
     public int X = int.MinValue, Y, Width = 1080, Height = 750, CompactHeight = 625;
 }
 
@@ -56,6 +57,9 @@ sealed partial class Desktop : Form {
     readonly NotifyIcon tray = new NotifyIcon();
     readonly ContextMenuStrip menu = new ContextMenuStrip();
     readonly ToolStripMenuItem status = new ToolStripMenuItem("Connecting…");
+    readonly ToolStripMenuItem updateItem = new ToolStripMenuItem("Software updates");
+    bool updateBalloon, showUpdate, deferNews;
+    DateTime nextUpdateNotice=DateTime.MinValue;
     readonly Dictionary<string,ToolStripMenuItem> choices = new Dictionary<string,ToolStripMenuItem>();
     readonly Alerts alerts = new Alerts();
     readonly System.Windows.Forms.Timer clock = new System.Windows.Forms.Timer { Interval = 1000 };
@@ -72,6 +76,9 @@ sealed partial class Desktop : Form {
     string relaunch;
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd,int command);
+    const int SW_RESTORE=9;
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int attribute,ref int value,int size);
     [DllImport("shell32.dll")] static extern int SetCurrentProcessExplicitAppUserModelID(string id);
 
@@ -146,9 +153,14 @@ sealed partial class Desktop : Form {
         loading.Dock=DockStyle.Fill; loading.TextAlign=ContentAlignment.MiddleCenter;
         loading.ForeColor=Color.WhiteSmoke; loading.Text="Opening your board…";
         Controls.Add(web); Controls.Add(loading);
+        copyExpiry.Tick+=delegate { ExpireCopy(); };
+        Deactivate+=delegate { Send(new {lockNotes=true}); };
         menu.Items.Add(status);
         status.Click+=delegate { Reveal(true); };
         menu.Items.Add("Open board",null,delegate { Reveal(false); });
+        updateItem.Click+=delegate { Reveal(false,true); };
+        updateItem.Visible=false;
+        menu.Items.Add(updateItem);
         menu.Items.Add(new ToolStripSeparator());
         AddOption("compact","Compact view");
         AddOption("pin","Always on top");
@@ -160,7 +172,7 @@ sealed partial class Desktop : Form {
         tray.ContextMenuStrip=menu;
         tray.Icon=normal; tray.Text=Title;
         tray.MouseClick+=delegate(object sender,MouseEventArgs e) { if (e.Button==MouseButtons.Left) Reveal(false); };
-        tray.BalloonTipClicked+=delegate { Reveal(true); };
+        tray.BalloonTipClicked+=delegate { OpenBalloon(); };
         Resize+=delegate {
             if (resizing || quitting || !Visible) return;
             if (WindowState==FormWindowState.Minimized) ToTray();
@@ -191,7 +203,11 @@ sealed partial class Desktop : Form {
         resizing=false;
     }
     void Save() {
-        if (WindowState==FormWindowState.Normal && !resizing) {
+        // A hidden WinForms window can report Normal while its native bounds
+        // still describe the minimized icon. Keep the last usable placement.
+        if (Visible && !resizing && WindowState==FormWindowState.Normal &&
+            !IsIconic(Handle) && Width>=MinimumSize.Width && Height>=MinimumSize.Height &&
+            Screen.AllScreens.Any(screen=>screen.WorkingArea.IntersectsWith(Bounds))) {
             prefs.X=Left; prefs.Y=Top;
             if (prefs.Compact) prefs.CompactHeight=Height;
             else { prefs.Width=Width; prefs.Height=Height; }
@@ -235,6 +251,7 @@ sealed partial class Desktop : Form {
     }
     void Change(string action) {
         switch(action) {
+            case "readNews": prefs.NewsRead=Version; Save(); return;
             case "compact": Save(); prefs.Compact=!prefs.Compact; SetLayout(false); break;
             case "pin": prefs.Pinned=!prefs.Pinned; TopMost=prefs.Pinned; break;
             case "notifications": prefs.Notifications=!prefs.Notifications; break;
@@ -248,15 +265,25 @@ sealed partial class Desktop : Form {
         Save(); Options();
     }
     void ToTray() {
+        Send(new {lockNotes=true});
         Save(); Hide(); ShowInTaskbar=false;
         if (WindowState==FormWindowState.Minimized) WindowState=FormWindowState.Normal;
     }
-    void Reveal(bool pending) {
+    void OpenBalloon() {
+        Reveal(!updateBalloon,updateBalloon);
+    }
+    void Reveal(bool pending,bool updates=false) {
         if (quitting) return;
         showWaiting=pending;
+        showUpdate=updates;
+        deferNews=pending || updates;
         ShowInTaskbar=true;
         if (WindowState==FormWindowState.Minimized) WindowState=FormWindowState.Normal;
-        Show(); Activate(); BringToFront();
+        Show();
+        // Recreating the taskbar handle can leave Windows minimized even when
+        // WinForms already reports Normal. Restore only an iconic window.
+        if (IsIconic(Handle)) ShowWindow(Handle,SW_RESTORE);
+        Activate(); BringToFront();
         if (!initialized) InitializeView();
         else { Options(); Dispatch(null); }
     }
@@ -286,6 +313,10 @@ sealed partial class Desktop : Form {
     }
     void Quit(string next) {
         if (quitting) return;
+        if (notesBusy) {
+            if (Visible) Notice("Finishing a private note. Please try again in a moment.");
+            return;
+        }
         if (updating && next==null) {
             if (Visible) Notice("Please wait for the current update check to finish.");
             else Reveal(false);
@@ -297,6 +328,7 @@ sealed partial class Desktop : Form {
     void Cleanup() {
         if (quitting) return;
         quitting=true; clock.Stop(); Save();
+        ExpireCopy(); copyExpiry.Dispose();
         tray.Visible=false; tray.Dispose(); menu.Dispose();
         StopWorker();
         web.Dispose(); red.Dispose(); amber.Dispose(); normal.Dispose(); clock.Dispose();

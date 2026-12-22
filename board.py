@@ -362,7 +362,6 @@ class Board:
                     (launch or os.startfile)("codex://threads/" + key)
                 if action == "close":
                     changes[key] = {"closed": row["activity"], "at": now_ms()}
-                    state.get("placements", {}).pop(key, None)
                 elif action in ("move_chat", "add", "open"):
                     mark = changes.get(key, {})
                     adding = (row["activity"] <= mark.get("closed", -1)
@@ -397,8 +396,9 @@ class Board:
                 row["order"] = (mark["at"] if row["state"] == "closed"
                                 else max(row["activity"], mark.get("added", 0)))
                 placement = state.get("placements", {}).get(row["id"])
-                if (row["state"] == "active" and placement and placement["section"] in section_ids
-                        and row["activity"] <= placement["activity"]):
+                # A placement outlives any turn, including a reactivation after close.
+                # Keep reading v1.2.0 assignments even when their timestamp is older.
+                if placement and placement["section"] in section_ids:
                     row["section"] = placement["section"]
             return {"rows": rows, "warnings": warnings, "sections": sections,
                     "activeCollapsed": state.get("activeCollapsed", False)}
@@ -445,6 +445,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         assets = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
+                  "/notepad.js": ("notepad.js", "text/javascript"),
                   "/board.js": ("board.js", "text/javascript"), "/mark.svg": ("mark.svg", "image/svg+xml")}
         if not self.allowed() and not (self.path == "/" and self.headers.get("Host") == "%s:%d" % self.server.server_address):
             self.reply({}, 403)
@@ -472,7 +473,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 2048:
                 raise ValueError
             data = json.loads(self.rfile.read(size))
-            if data["action"] in ("enable","disable","check"):
+            if data["action"] in ("enable","disable","check","install"):
                 try:
                     self.server.updater.request(data["action"])
                 except OSError:
@@ -535,7 +536,7 @@ def desktop_reply(board, updater, cmd):
     """One request over the private child process pipes. Never accept paths or URLs."""
     action = cmd.get("action")
     args = {}
-    if action in ("enable", "disable", "check"):
+    if action in ("enable", "disable", "check", "install"):
         updater.request(action)
     elif action not in ("poll", "status"):
         args = board_command(cmd)
@@ -556,15 +557,14 @@ def desktop():
     migrate()
     board = Board()
     updater = Updater(STATE.parent)
-    next_check = 0
     for line in sys.stdin:
         try:
             if len(line) > 2048:
                 raise ValueError("Bad request")
-            if time.monotonic() >= next_check:
+            command=json.loads(line)
+            if command.get("action") in ("poll","status"):
                 updater.request()
-                next_check = time.monotonic() + 1800
-            result = desktop_reply(board, updater, json.loads(line))
+            result = desktop_reply(board, updater, command)
         except LookupError as exc:
             result = {"error": str(exc) if type(exc) is LookupError else "Refresh and try again."}
         except (OSError, sqlite3.Error, ValueError, AttributeError, TypeError):
@@ -609,7 +609,7 @@ def run():
                 break
             if time.monotonic()>=next_check:
                 server.updater.request()
-                next_check=time.monotonic()+1800
+                next_check=time.monotonic()+1
             time.sleep(0.4)
         server.shutdown()
     if target:

@@ -13,7 +13,7 @@ using Map = System.Collections.Generic.Dictionary<string,object>;
 
 sealed partial class Desktop {
     static readonly Dictionary<string,string> Assets = new Dictionary<string,string> {
-        {"index.html","text/html"}, {"style.css","text/css"}, {"board.js","text/javascript"}, {"mark.svg","image/svg+xml"}
+        {"index.html","text/html"}, {"style.css","text/css"}, {"board.js","text/javascript"}, {"notepad.js","text/javascript"}, {"mark.svg","image/svg+xml"}
     };
     const string Headers = "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n";
     async void InitializeView() {
@@ -52,7 +52,12 @@ sealed partial class Desktop {
                 if (quitting || e.Source!=Page || core.Source!=Page) return;
                 try {
                     string message=e.TryGetWebMessageAsString();
-                    if (message==null || message.Length>2048) return;
+                    if (message==null) return;
+                    if (message.StartsWith("pad:",StringComparison.Ordinal)) {
+                        if (ready && message.Length<=210000) NoteMessage(message.Substring(4));
+                        return;
+                    }
+                    if (message.Length>2048) return;
                     if (message=="ready") {
                         ready=true; loading.Visible=false; web.Visible=true;
                         Options(); Dispatch(null); return;
@@ -69,6 +74,7 @@ sealed partial class Desktop {
             };
             core.ProcessFailed+=delegate(object s,CoreWebView2ProcessFailedEventArgs e) {
                 if (!quitting && e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited) {
+                    notesBusy=false; Shield(false);
                     ready=false; core.Reload();
                 }
             };
@@ -94,6 +100,7 @@ sealed partial class Desktop {
             StandardOutputEncoding=Encoding.ASCII
         };
 #if SMOKE
+        info.Arguments="-I -B -u test_reader.py";
         info.EnvironmentVariables["LOCALAPPDATA"]=Path.Combine(Here,"qa");
         info.EnvironmentVariables["CODEX_HOME"]=Path.Combine(Here,"qa","fixtures");
 #endif
@@ -104,6 +111,31 @@ sealed partial class Desktop {
         if (old==null) return;
         try { old.StandardInput.Close(); } catch (Exception) { }
         old.Dispose();
+    }
+    void UpdateNotice(Map info) {
+        string version=info["available"] as string;
+        bool available=!String.IsNullOrEmpty(version);
+        updateItem.Visible=available;
+        if (!available) return;
+        updateItem.Text="Update available · v"+version;
+        if (!prefs.Notifications || prefs.Announced==version || DateTime.UtcNow<nextUpdateNotice ||
+                (bool)info["installing"]) return;
+        string body=Title+" v"+version+" is available. "+
+            ((bool)info["automatic"]?"Automatic installation is on.":"Open Settings to install.");
+        string title="Update available";
+        updateBalloon=true;
+#if SMOKE
+        testUpdateNotifications++;
+        if (testUpdateNotifications==1 && File.Exists(Path.Combine(Here,"test-update-alert"))) {
+            title="Calico · Update notification test";
+            body="Test only. No update will be installed.";
+            tray.ShowBalloonTip(8000,title,body,ToolTipIcon.Info);
+        }
+#else
+        tray.ShowBalloonTip(8000,title,body,ToolTipIcon.Info);
+#endif
+        prefs.Announced=version;
+        Save();
     }
     void TrayState(Map response) {
         online=response.ContainsKey("pending");
@@ -130,6 +162,8 @@ sealed partial class Desktop {
             Icon=tray.Icon=prompts>0?red:checks>0?amber:normal;
         }
         if (fresh && prefs.Notifications) {
+            updateBalloon=false;
+            nextUpdateNotice=DateTime.UtcNow.AddSeconds(10);
             string body=checks==0 ?
                 (waiting==1?"One conversation may need your response.":waiting+" conversations may need your response.") :
                 prompts>0 ? prompts+" waiting. "+checks+" with no recent activity." :
@@ -174,9 +208,11 @@ sealed partial class Desktop {
                 var result=Json.Deserialize<Map>(line);
                 updating=(bool)result["updating"];
                 if (seq==0 || result.ContainsKey("pending")) TrayState(result);
+                if (result.ContainsKey("updates")) UpdateNotice((Map)result["updates"]);
                 if (result.ContainsKey("rows") || result.ContainsKey("error")) {
-                    Send(new {seq=seq, result=result, focusWaiting=showWaiting && waiting>0});
-                    if (ready && result.ContainsKey("rows")) showWaiting=false;
+                    Send(new {seq=seq, result=result, focusWaiting=showWaiting && waiting>0,
+                        focusUpdate=showUpdate, news=Visible && !deferNews && prefs.NewsRead!=Version});
+                    if (seq==0 && ready && result.ContainsKey("rows")) showWaiting=showUpdate=false;
                 }
             } catch (Exception) {
                 if (quitting) return;

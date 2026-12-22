@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="dark light">
   <title>Calico Active Conversations</title>
   <link rel="icon" href="/mark.svg">
+  <script src="/notepad.js"></script>
   <script src="/board.js"></script>
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -19,6 +20,7 @@
       <button class="icon" id="pin" hidden aria-pressed="false" data-icon="pin" aria-label="Always on top" title="Always on top"></button>
       <button class="icon" data-icon="refresh" id="refresh" aria-label="Refresh conversations" title="Refresh"></button>
       <button class="icon" id="theme" aria-label="Switch to light mode" title="Switch to light mode"></button>
+      <button id="updateBadge" hidden data-icon="upgrade" aria-haspopup="dialog"><span>Update</span></button>
       <button class="icon" data-icon="help" id="help" aria-label="How this board works" title="How this board works"></button>
     </div>
   </header>
@@ -71,6 +73,33 @@
     <footer><span id="count" aria-live="polite"></span><button id="version">Calico Design Co.</button><span class="private"><span data-icon="lock"></span> Chats stay local</span></footer>
   </main>
   <div class="toast" hidden role="status"><span></span><button>Undo</button></div>
+  <template id="padTemplate">
+    <section class="notepad" aria-label="Private note">
+      <div class="padBar">
+        <strong>Private note</strong>
+        <span class="padState" role="status">Opening…</span>
+        <button type="button" class="padLock" title="Close and lock">Close</button>
+      </div>
+      <form class="padGate" autocomplete="off" hidden>
+        <p class="padIntro"></p>
+        <div class="passFields">
+          <label>Passphrase<input class="padPass" type="password" autocomplete="off" required maxlength="256" spellcheck="false"></label>
+          <label class="padConfirm">Confirm passphrase<input type="password" autocomplete="new-password" maxlength="256" spellcheck="false"></label>
+          <button class="padSubmit" type="submit">Unlock</button>
+          <button class="padCancel" type="button">Cancel</button>
+        </div>
+      </form>
+      <div class="padBody" hidden>
+        <div class="padEditor"></div>
+        <div class="padTools">
+          <span>Clear all text to delete.</span>
+          <button class="padProtect" type="button">Add passphrase</button>
+          <button class="padCopy" type="button" title="Copy selected text or the whole note to the Windows clipboard for 30 seconds">Copy</button>
+        </div>
+      </div>
+      <p class="padError" role="alert" hidden></p>
+    </section>
+  </template>
   <dialog id="sectionDialog" aria-labelledby="sectionTitle">
     <form id="sectionForm">
       <button type="button" class="icon dismiss" data-icon="close" aria-label="Dismiss"></button>
@@ -78,7 +107,7 @@
       <div id="sectionFields">
         <label for="sectionName">Section name</label>
         <input type="text" maxlength="64" id="sectionName" placeholder="For later" autocomplete="off" required>
-        <p id="sectionHint">Drag conversations here to keep them handy. A new message or automation brings them back to Active.</p>
+        <p id="sectionHint">Chats stay in this section through new messages, scheduled runs and reopening after Close for now.</p>
         <div id="orderControls" hidden>
           <button type="button" id="moveEarlier" data-icon="chevron">Move up</button>
           <button type="button" id="moveLater" data-icon="chevron">Move down</button>
@@ -100,34 +129,50 @@
     <div id="destinations"></div>
     <p class="failure" role="alert" hidden></p>
   </dialog>
+  <dialog id="newsDialog" aria-labelledby="newsTitle">
+    <button class="icon dismiss" id="closeNews" data-icon="close" aria-label="Dismiss What’s New"></button>
+    <div class="newsBrand"><img src="/mark.svg" width="32" height="32" alt="">Calico <span id="newsVersion"></span></div>
+    <h2 id="newsTitle">What’s new</h2>
+    <div class="newsItem"><span data-icon="reopen"></span><div><b>Reopen your board from the taskbar</b><p>Click the pinned Calico icon or the icon in the system tray to bring your board back. Calico now remembers your window size and position even if you exit while minimized.</p></div></div>
+    <button id="dismissNews">Got it</button>
+  </dialog>
   <dialog id="helpDialog" aria-labelledby="about">
     <button class="icon" id="done" data-icon="close" aria-label="Dismiss"></button>
     <img width="40" height="40" src="/mark.svg" alt="">
     <h2 id="about">Settings &amp; help</h2>
+    <section class="update-panel" id="software" aria-label="Software updates">
+      <div><b id="build">Calico Active Conversations</b><button id="checkUpdates">Check now</button></div>
+      <section id="offer" hidden aria-label="Available update">
+        <b id="offerVersion"></b>
+        <small id="updatePlan"></small>
+        <button id="installUpdate" data-icon="upgrade">Install now</button>
+      </section>
+      <label><input type="checkbox" id="automatic"> Install verified updates automatically</label>
+      <small>Calico checks GitHub daily while running. Turn off automatic installation to review updates first. The board restarts after installation.</small>
+      <output id="updateState" aria-live="polite"></output>
+      <button id="showNews" aria-haspopup="dialog">What’s new in this version</button>
+    </section>
     <section hidden class="update-panel" id="desktop" aria-label="Desktop settings">
       <b>Windows</b>
       <label><input type="checkbox" id="startup"> Start in the tray at sign-in</label>
       <label><input type="checkbox" id="notifications"> Show Windows notifications</label>
-      <small>Get a count for new questions, possible approvals and quiet tasks. Chat titles stay private.</small>
+      <small>Get notified about new versions, questions, possible approvals and quiet tasks. Chat titles stay private.</small>
       <label><input type="checkbox" id="keepTop"> Always on top</label>
       <label><input type="checkbox" id="smallView"> Compact view</label>
       <small>Minimize or close the window to keep monitoring in the system tray. Click its icon to return. A red question mark means a conversation may need you.</small>
       <div class="desktop-actions"><button id="tray">Hide in tray</button><button id="quit">Exit Calico</button></div>
     </section>
-    <section class="update-panel" aria-label="Software updates">
-      <div><b id="build">Calico Active Conversations</b><button id="checkUpdates">Check now</button></div>
-      <label><input type="checkbox" id="automatic"> Install verified updates automatically</label>
-      <small>Checks GitHub daily while running. The board restarts after an update. Chat data stays on this PC.</small>
-      <output id="updateState" aria-live="polite"></output>
-    </section>
-    <p><b>Active</b> started with the chats you used on the first day. New conversations and new messages in old chats bring them here automatically, even after a restart.</p>
-    <p><b>Sections</b> keep chats together below Active. Select Add section, then drag a chat by its grip or click the grip to choose a destination. Drag section headers to reorder them. Use the chevron to collapse a section and the gear to rename or remove it. Removing a section returns its chats to Active. New activity also brings a chat back to the top section.</p>
+    <p><b>Active</b> shows new chats and returning conversations without a section. A chat with a saved section returns there when you reopen it or a new message or automation arrives.</p>
+    <p><b>Sections</b> keep chats together below Active. Select Add section, then drag a chat by its grip or click the grip to choose a destination. Drag section headers to reorder them. Use the chevron to collapse a section and the gear to rename or remove it. Removing a section returns its visible chats to Active. Closed chats stay closed.</p>
     <p><b>Close for now</b> hides a task from Active. The conversation keeps running if Codex is working. Your folders, chat history and archives stay as they are.</p>
-    <p><b>Search</b> looks across all unarchived local Codex chats by title or project. Click a title to open it in Codex and add it to Active, or use Add or Reopen to keep it here without opening it.</p>
+    <p><b>Search</b> looks across all unarchived local Codex chats by title or project. Click a title to open it in Codex, or use Add or Reopen to show it on the board without opening it.</p>
     <p><b>A red question mark</b> means Codex asked a question or an approval check has been open for at least 30 seconds. Click the title to respond in Codex. A slow automatic review can also trigger this cue, and some prompts may leave no local signal.</p>
     <p><b>An amber exclamation mark</b> means a tool wait has had no recorded progress for 90 seconds or a running task has been quiet for five minutes. Open the chat to check for a missed prompt. Long-running work can also go quiet. The alert clears when progress resumes.</p>
     <p><b>Green bars</b> show a turn in progress with no visible request. Click a count to filter. The desktop app checks local status every second, including in the tray.</p>
     <p><b>Appearance</b> · Click the sun for light mode or the moon for dark mode. The board remembers your choice.</p>
+    <p><b>Private notes</b> · Select the notepad beside a project. Each note saves automatically under your Windows account. Other software running as you may read notes without a passphrase. Choose Add passphrase before entering sensitive text for an extra lock on that conversation. There’s no recovery if you forget it. The notepad closes when you switch away or after two minutes of inactivity.</p>
+    <p>Calico encrypts notes locally and keeps them separate from Codex. Software with screen, keyboard or clipboard access could see unlocked or copied text. Use a password manager for credentials. Copy uses the Windows clipboard for up to 30 seconds and requests exclusion from Windows clipboard history and sync.</p>
+    <p>Clear all text and look for <b>Deleted</b> to remove a note. Earlier backups and external copies may remain. Closing a chat, removing a section and uninstalling the app keep saved notes.</p>
   </dialog>
 </body>
 </html>

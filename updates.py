@@ -19,6 +19,7 @@ API = "https://api.github.com/repos/" + REPO + "/releases/latest"
 FILE = "CalicoActiveConversations-Setup.exe"
 MAX_SETUP = 64 * 1024 * 1024
 DAY = 86400
+NOTICE_SECONDS = 60
 
 
 def parts(version):
@@ -91,10 +92,16 @@ def install(setup):
                    timeout=240, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
+def discover(current, get=None):
+    return select(json.loads((get or fetch)(API, 1024*1024)), current)
+
+
 def upgrade(current, directory, get=fetch, apply=install):
-    found = select(json.loads(get(API, 1024*1024)), current)
-    if not found:
-        return None
+    found = discover(current,get)
+    return apply_release(found,directory,get,apply) if found else None
+
+
+def apply_release(found,directory,get,apply):
     version, assets = found
     with tempfile.TemporaryDirectory(dir=directory, prefix="release-", ignore_cleanup_errors=True) as tmp:
         for asset in assets:
@@ -112,62 +119,110 @@ def upgrade(current, directory, get=fetch, apply=install):
 
 
 class Updater:
+    """Discover releases separately from the verified installation step."""
     def __init__(self, folder):
         self.dir = folder
         self.file = folder/"updates.json"
         self.lock = threading.RLock()
         self.busy = False
+        self.installing = False
+        self.available = ""
+        self.install_at = 0
+        self.enabled, self.checked, self.message = True, 0, ""
         try:
             pref = json.loads(self.file.read_text(encoding="utf-8"))
             self.enabled = pref.get("enabled") is True
-            self.checked = min(float(pref["checked"]),time.time())
+            self.checked = min(float(pref["checked"]), time.time())
             self.message = str(pref.get("message", ""))[:130]
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            self.enabled, self.checked, self.message = True, 0, ""
+            candidate = pref.get("available")
+            if candidate and parts(candidate) > parts(VERSION):
+                self.available = candidate
+                if self.enabled:
+                    self.install_at = min(float(pref.get("installAt", 0)), time.time()+NOTICE_SECONDS)
+            elif candidate or self.message.startswith("Version ") or self.message.startswith("Restarting"):
+                self.message = "Version "+VERSION+" installed."
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            pass
         if not self.message:
             self.message = "No update check yet."
 
     def save(self):
-        self.dir.mkdir(parents=True, exist_ok=True)
-        tmp = self.file.with_suffix(".tmp")
+        self.dir.mkdir(parents=True,exist_ok=True)
+        tmp=self.file.with_suffix(".tmp")
         tmp.write_text(json.dumps(dict(enabled=self.enabled, checked=int(self.checked),
-                                       message=self.message)), encoding="utf-8")
+                                       message=self.message, available=self.available,
+                                       installAt=self.install_at)), encoding="utf-8")
         os.replace(tmp,self.file)
 
     def status(self):
         with self.lock:
-            return dict(version=VERSION, automatic=self.enabled, busy=self.busy,
-                        message="Checking GitHub…" if self.busy else self.message, checked=int(self.checked))
+            message = self.message
+            if self.busy:
+                message = "Verifying and installing…" if self.installing else "Checking GitHub…"
+            return dict(version=VERSION, automatic=self.enabled, busy=self.busy, installing=self.installing,
+                        message=message, checked=int(self.checked), available=self.available,
+                        installAt=self.install_at)
 
     def request(self, action="scheduled"):
         with self.lock:
+            now=time.time()
             if action in ("enable","disable"):
                 self.enabled = action=="enable"
+                self.install_at = now+NOTICE_SECONDS if self.enabled and self.available else 0
                 self.save()
-            if self.busy or (action!="check" and (not self.enabled or time.time()-self.checked < DAY)):
                 return self.status()
+            if self.busy:
+                return self.status()
+            due = self.enabled and self.available and self.install_at and now>=self.install_at
+            if action=="scheduled" and not due and now-self.checked<DAY:
+                return self.status()
+            if action=="install" and not self.available:
+                return self.status()
+            self.installing = action=="install" or (action=="scheduled" and bool(due))
             self.busy=True
-            threading.Thread(target=self.worker,args=(action=="check",),daemon=True).start()
+            threading.Thread(target=self.worker,args=(action=="install",),daemon=True).start()
             return self.status()
 
-    def worker(self, manual):
+    def worker(self, manual=False):
+        # Recheck the version before installing. An offer cannot authorize a
+        # different release, even if GitHub Latest changes after discovery.
+        with self.lock:
+            target = self.available if self.installing else ""
         def apply(path):
             with self.lock:
                 if not manual and not self.enabled:
                     raise RuntimeError("Automatic updates disabled")
                 self.checked = time.time()
+                self.install_at = 0
                 self.message = "Restarting to complete the update…"
                 self.save()
             install(path)
 
         try:
             self.dir.mkdir(parents=True,exist_ok=True)
-            version=upgrade(VERSION,self.dir,apply=apply)
-            message = "Version " + version + " installed." if version else "You’re up to date."
+            found=discover(VERSION)
+            candidate=found[0] if found else ""
+            if target and candidate==target:
+                apply_release(found,self.dir,fetch,apply)
+                message="Version "+target+" installed."
+                candidate=""
+            else:
+                message="Update available." if candidate else "You’re up to date."
+            with self.lock:
+                if not self.enabled or not candidate:
+                    self.install_at=0
+                elif self.available!=candidate or not self.install_at:
+                    self.install_at=time.time()+NOTICE_SECONDS
+                self.available=candidate
         except Exception:
-            message = "Update unavailable. Your current version is still usable."
+            with self.lock:
+                # Retain the last known offer offline, but never loop on a
+                # failed download, rejected signature or unreachable feed.
+                self.install_at=0
+            message="Update unavailable. Your current version is still usable."
         with self.lock:
-            self.message, self.checked, self.busy = message, time.time(), False
+            self.message, self.checked = message, time.time()
+            self.busy=self.installing=False
             try:
                 self.save()
             except OSError:

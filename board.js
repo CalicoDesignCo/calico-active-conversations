@@ -23,6 +23,8 @@ function startBoard() {
   let installed="";
   const $ = selector => document.querySelector(selector);
   const paths = {
+    upgrade: "M12 16V3m-6 6 6-6 6 6M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4",
+    note: "M6 4h11a2 2 0 0 1 2 2v9l-5 5H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM14 20v-5h5M8 9h7M8 12h4M8 2v4M15 2v4",
     grip: "M9 5h.1M15 5h.1M9 12h.1M15 12h.1M9 19h.1M15 19h.1",
     stack: "m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5",
     gear: "M10 3h4l.6 2.2 2 .9 2-1.1 2.6 3.5-1.7 1.8.2 2.7 1.8 1.6-2.2 3.8-2.4-.7-2.2 1.2L14 21h-4l-.7-2.1-2.2-1.2-2.4.7-2.2-3.8L4.3 13l.2-2.7-1.7-1.8L5.4 5l2 1.1 2-.9ZM15.2 12a3.2 3.2 0 1 1-6.4 0 3.2 3.2 0 0 1 6.4 0",
@@ -73,10 +75,11 @@ function startBoard() {
   });
   const tabs = [...document.querySelectorAll("[data-view]")];
   const search = $("#query"), project = $("#project"), sort = $("#sort"), list = $("#rows");
+  const notes=bridge?makeNotepad(bridge,list,icon,toast):null;
   const lines = {
     active: ["Active conversations", "Chats stay here until you close them. A new message brings them back."],
     closed: ["Closed for now", "Reopen a chat here or send a new message in Codex to bring it back."],
-    all: ["All conversations", "Search every unarchived local Codex chat. Add any conversation to Active."]
+    all: ["All conversations", "Search every unarchived local Codex chat. Add any conversation to the board."]
   };
   function projectColor(name) {
     if (name === "No project") return "";
@@ -111,7 +114,8 @@ function startBoard() {
     const chat=element("button","chat"), status=element("span",row.waiting?"status waiting":row.check?"status checking":row.working?"status on":"status");
     chat.dataset.id=row.id;
     chat.dataset.action="open";
-    chat.title="Open in Codex"+(row.state==="active"?"":" and add to Active");
+    const destination=sections.find(s=>s.id===row.section)?.name||"Active";
+    chat.title="Open in Codex"+(row.state==="active"?"":" and show in "+destination);
     const labelText=attention||(row.working?"Working":"");
     chat.setAttribute("aria-label",chat.title+" · "+row.name+(labelText?" · "+labelText:""));
     status.title=attention?attention+" · Open in Codex to check":row.working?"Codex is working":"Conversation";
@@ -146,10 +150,11 @@ function startBoard() {
     const btn=element("button","action "+action);
     btn.dataset.action=action==="reopen"?"add":action;
     btn.dataset.id=row.id;
-    btn.title=action==="close"?"Hide from Active and keep the original chat":"Add to Active";
-    btn.setAttribute("aria-label",label+" · "+row.name);
+    btn.title=action==="close"?"Hide from the board and remember the section":
+      action==="reopen"?"Reopen in "+destination:"Add to "+destination;
+    btn.setAttribute("aria-label",(action==="close"?label:btn.title)+" · "+row.name);
     btn.append(icon(action),document.createTextNode(label));
-    li.append(summary,tag,time,btn);
+    li.append(summary,notes?notes.project(row,tag):tag,time,btn);
     return li;
   }
   function tool(cls, symbol, label) {
@@ -231,7 +236,8 @@ function startBoard() {
       ul.append(...shown.map(rowItem));
       list.replaceChildren(ul);
     }
-    if (inList) {
+    const writing=notes?.reattach(focus);
+    if (inList&&!writing) {
       const next=[...list.querySelectorAll("button")].find(b=>b.offsetWidth && (focus.dataset.id?
         b.dataset.id===focus.dataset.id && b.dataset.action===focus.dataset.action :
         b.dataset.op===focus.dataset.op && b.closest(".group")?.dataset.section===activeId && b.className===focus.className));
@@ -273,7 +279,7 @@ function startBoard() {
     }
     $("#title").textContent=lines[view][0];
     $("#line").textContent=view==="active"&&sections.length?
-      "Drag chats between sections. New activity brings them back to Active.":lines[view][1];
+      "Drag chats between sections. Each chat stays in its section until you move it.":lines[view][1];
     document.title=(waiting+checks?"("+(waiting+checks)+" alerts) ":"")+lines[view][0]+" · Calico";
     const shown=current.filter(matchesStatus);
     const stamp=r=>view==="all"?r.activity:r.order;
@@ -338,10 +344,35 @@ function startBoard() {
   };
   $("#help").onclick=()=> workHelp.showModal();
   const workHelp=$("#helpDialog");
+  const news=$("#newsDialog"),badge=$("#updateBadge");
+  let newsShown=false;
+  function openNews(){
+    if(news.open)return;
+    notes?.lock();
+    newsShown=true;
+    news.showModal();
+    $("#dismissNews").focus({preventScroll:true});
+  }
+  function readNews(){
+    notify("readNews");
+    news.close();
+  }
+  $("#showNews").onclick=openNews;
+  $("#closeNews").onclick=$("#dismissNews").onclick=readNews;
+  news.oncancel=e=>{e.preventDefault();readNews();};
+  function openUpdates(){
+    notes?.lock();endDrag();
+    if(news.open)news.close();
+    editor.close();mover.close();
+    if(!workHelp.open)workHelp.showModal();
+    workHelp.scrollTop=0;
+    (badge.hidden?$("#checkUpdates"):$("#installUpdate")).focus({preventScroll:true});
+  }
+  badge.onclick=openUpdates;
   $("#done").onclick=()=> workHelp.close();
   workHelp.onclick=e=>{if(e.target===workHelp&&e.target.getBoundingClientRect().top>e.clientY) workHelp.close();};
   document.addEventListener("keydown",e=>{
-    if ($("dialog[open]")||drag||e.ctrlKey||e.altKey||e.metaKey) return;
+    if ($("dialog[open]")||e.target.closest(".notepad")||drag||e.ctrlKey||e.altKey||e.metaKey) return;
     if (e.key==="/"&&e.target!==search) {e.preventDefault();search.focus();search.select();}
     if (e.key==="Escape"&&search.value) {search.value="";search.oninput();}
   });
@@ -391,6 +422,16 @@ function startBoard() {
     installed=u.version;
     $("#version").textContent="Calico · v"+installed;
     $("#build").textContent="Version "+installed;
+    $("#newsVersion").textContent="v"+installed;
+    badge.hidden=$("#offer").hidden=!u.available;
+    badge.title="Update available · v"+u.available;
+    badge.setAttribute("aria-label",badge.title);
+    $("#offerVersion").textContent="Version "+u.available+" is available";
+    $("#installUpdate").disabled=u.busy;
+    const seconds=Math.max(0,Math.ceil(u.installAt-Date.now()/1000));
+    $("#updatePlan").textContent=u.installing?"Verifying the update before the board restarts.":
+      u.automatic&&u.installAt?"Automatic installation starts in "+seconds+"s. Turn it off below to wait.":
+      "Install when you’re ready. The board will restart.";
     $("#checkUpdates").disabled=u.busy;
     $("#automatic").checked=u.automatic;
     $("#automatic").disabled=u.busy;
@@ -436,11 +477,12 @@ function startBoard() {
   }
   async function act(row,action) {
     if(!await change({id:row.id,action,activity:row.activity}))return;
-    if(action==="close")toast("Closed for now. Your chat is still in Codex.",()=>{
-      if(row.section&&sections.some(s=>s.id===row.section))moveChat(row,row.section);
-      else act(row,"add");
-    });
-    if(action==="add")toast(row.state==="closed"?"Reopened in Active.":"Added to Active.");
+    if(action==="close")toast("Closed for now. Your chat is still in Codex.",()=>act(row,"add"));
+    if(action==="add"){
+      const current=rows.find(r=>r.id===row.id);
+      const destination=sections.find(s=>s.id===current?.section)?.name||"Active";
+      toast((row.state==="older"?"Added to ":"Reopened in ")+destination+".");
+    }
   }
   const editor=$("#sectionDialog"), mover=$("#moveDialog"), field=$("#sectionName");
   let editing=null, removing=false;
@@ -488,10 +530,12 @@ function startBoard() {
     $("#removeSection").focus();
   };
   $("#removeSection").onclick=()=>{
-    const count=rows.filter(r=>r.section===editing.id).length;
+    const members=rows.filter(r=>r.section===editing.id);
+    const count=members.filter(r=>r.state==="active").length;
     removing=true;
     warning.textContent="Remove “"+editing.name+"” from this board? "+
-      (count?(count===1?"Its conversation":count+" conversations")+" will return to Active. ":"")+
+      (count?(count===1?"One conversation":count+" conversations")+" will return to Active. ":"")+
+      (members.some(r=>r.state==="closed")?"Closed chats will stay closed and return to Active when reopened. ":"")+
       "No conversations or folders will be deleted from Codex.";
     sectionControls();
     $("#sectionForm .cancel").focus();
@@ -516,7 +560,7 @@ function startBoard() {
       showGroup(sections.at(-1).id,".settings");
     } else if(action==="remove_section"){
       $("#newSection").focus({preventScroll:true});
-      toast("Section removed. Your conversations are still on the board.");
+      toast("Section removed. All conversations are still in Codex.");
     } else showGroup(section,".settings");
   };
   function reorder(section,position,dialog) {
@@ -613,7 +657,7 @@ function startBoard() {
     suppressClick=false;
     if(!e.isPrimary||e.button!==0||drag||mutating)return;
     const source=e.target.closest(".group");
-    if(!source||e.target.closest(".action,.settings,.toggle"))return;
+    if(!source||e.target.closest(".action,.settings,.toggle,.noteButton,.notepad"))return;
     const li=e.target.closest("li"),head=e.target.closest(".groupHead");
     if(!li&&(!head||!source.dataset.section||sections.length<2))return;
     if(e.pointerType==="touch"&&!e.target.closest(".grip"))return;
@@ -658,7 +702,7 @@ function startBoard() {
   },true);
   list.onclick=e=>{
     const button=e.target.closest("button");
-    if(!button)return;
+    if(!button||button.closest(".notepad"))return;
     if(button.dataset.op){
       const section=boardSections().find(s=>s.id===button.closest(".group").dataset.section);
       if(!section)return;
@@ -668,12 +712,14 @@ function startBoard() {
     }
     const row=rows.find(r=>r.id===button.dataset.id);
     if(!row)return;
-    if(button.dataset.action==="move")chooseDestination(row);
+    if(button.dataset.action==="note")notes.toggle(button);
+    else if(button.dataset.action==="move")chooseDestination(row);
     else act(row,button.dataset.action);
   };
   $("#refresh").onclick=()=>refresh(true);
   $("#version").onclick=()=>workHelp.showModal();
   $("#checkUpdates").onclick=()=>act({},"check");
+  $("#installUpdate").onclick=()=>act({},"install");
   $("#automatic").onchange=e=>act({},e.target.checked?"enable":"disable");
   if(bridge){
     $("#desktop").hidden=$("#compact").hidden=$("#pin").hidden=false;
@@ -706,6 +752,7 @@ function startBoard() {
         return;
       }
       if(data.focusWaiting){
+        notes.lock();news.close();
         endDrag();workHelp.close();editor.close();mover.close();search.value=project.value="";delete search.dataset.active;
         view=prior="active";sort.value="latest";
         const alerts=data.result.rows.filter(r=>r.state==="active"&&(r.waiting||r.check));
@@ -713,8 +760,11 @@ function startBoard() {
         window.scrollTo(0,0);
       }
       accept(data.result);
+      if(data.focusUpdate)openUpdates();
+      else if(data.news&&!newsShown&&!data.focusWaiting&&!drag&&!$("dialog[open]")&&!$(".notepad"))openNews();
     });
     notify("ready");
+    notes.init();
     return;
   }
   document.addEventListener("visibilitychange",()=>{if(!document.hidden) refresh();});

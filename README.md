@@ -21,7 +21,15 @@ Choose **Add section** to the right of **All chats**. Give it a name such as “
 - Drag a conversation into a section or back to Active. You can drop onto collapsed headers. Click the six-dot grip to choose a destination without dragging. You can also use the grip in All chats or Closed to put an older chat on the board.
 - Drag a section by its header to change the order. Use its gear to rename it, move it up or down, or remove it after confirmation. Removing a section returns its conversations to Active and leaves Codex unchanged.
 - Select a chevron to collapse or expand a section. The board remembers your sections and their order and visibility on this PC. Waiting, check and working counts remain visible on collapsed headers. Click a status count above the board to see matching conversations across all sections.
-- Starting a new turn, including an automation, brings a conversation back to the top section. Opening the conversation alone keeps it in place. Closing it removes it from its section until you move it back.
+- Moving a chat into a section gives it a permanent place there until you move it again or remove the section. New messages and scheduled runs keep it there. Close for now hides it and remembers its section for the next time it becomes active. Removing a section leaves closed chats closed.
+
+## Conversation notes
+
+Click the notepad to the left of a project. Type or paste a note. It saves automatically on this PC and stays with the conversation across moves, restarts and reactivation. A highlighted icon means a note is saved. Clearing all text removes the note file immediately. Check for **Deleted**. Earlier backups, pasted copies and external clipboard managers may retain data. Closing a conversation or removing a section leaves the note alone.
+
+Windows protects every file with DPAPI for the current user. Other software running under that account could open a note without a passphrase. Select **Add passphrase** before typing sensitive content for an extra layer of encryption on that note. Enter it only inside Calico. There is no recovery for a forgotten passphrase. Unlock the note first to remove that protection. Passphrase protection uses Web Crypto with PBKDF2-HMAC-SHA256, 600,000 iterations and AES-256-GCM. The app does not save the passphrase. It keeps note data separate from Codex, board.json, search, tray alerts and update requests.
+
+The editor closes when you switch away, minimize or leave it idle for two minutes. Compatible Windows screen capture is restricted while the editor is open. This cannot guarantee privacy against software with access to your screen, keyboard, memory or clipboard. Use a dedicated password manager for credentials. **Copy** copies the selection or the whole note. Calico requests exclusion from Windows clipboard history and sync and tries to clear its own copy after 30 seconds. It leaves newer clipboard content alone.
 
 ## Desktop controls
 
@@ -37,7 +45,11 @@ Some connector and computer approvals appear only in Codex's live session. An am
 
 ## Updates
 
-Click the version in the footer or open Help to check now or switch automatic installation off. While the app runs it checks the public GitHub release feed daily. It considers stable, newer versions only and verifies a version-bound RSA signature before starting setup. The server switches to the newly installed version after a startup check. Offline or failed checks leave the current version available. No GitHub login is required.
+While running, including in the tray, Calico checks the public GitHub release feed daily. **Check now** refreshes the list immediately. A newer stable release adds an Update badge beside Help. When Windows notifications are enabled, Calico also sends one notification for that version. Click either to open the update controls. Windows notification settings can affect delivery.
+
+With automatic installation on, the app schedules installation one minute after finding a new version. Turn off **Install verified updates automatically** to cancel the countdown. With it off, checks and notices continue and **Install now** starts the update. The app rechecks the offered version and verifies the installer signature before starting setup. A failed check leaves the current version available. No GitHub login is required.
+
+The app restarts after setup. **What’s new** appears the first time you open the new version, including after an automatic update in the tray. Dismiss it with **Got it** and reopen it anytime from **Settings & help**. The release summary is bundled with the app.
 
 ## Local data
 
@@ -54,6 +66,26 @@ Use Windows x64 with the .NET Framework 4.8 compiler and NSIS 3.13. From PowerSh
 The checked-in public key verifies official Calico releases. The maintainer uses -SignRelease with the matching private Windows key. Release the setup executable, its .sig and .sha256 as assets under the matching vX.Y.Z tag. Independent distributors should use their own key pair and change the repository in updates.py and ReleaseKey.cs before distribution.
 
 The build also verifies the Microsoft.Web.WebView2 1.0.4402.50 NuGet archive. Pass -WebViewZip to use a cached copy. Run setup with /S /VERIFYONLY for a temporary startup check. For synthetic testing, run compile.ps1 -BuildDir <build folder> -Smoke and then python -B smoke.py <build folder>. The --alert option sends one labeled Windows test notification.
+
+## Version 1.4.1
+
+Fixed a Windows issue that could leave the board minimized when reopening it from the taskbar or system tray. Exiting while minimized preserves the last visible window size and position.
+
+## Version 1.4.0
+
+Added an update badge, Windows notifications for available versions and a What’s New dialog after installation. Automatic checks and installation are separate. To test the update notice with a synthetic feed, add --update-alert to the smoke test command. It sends one clearly labeled Windows test notification.
+
+## Version 1.3.0
+
+Added per-conversation private notes in the Windows app with automatic saving, optional passphrases and delete-on-clear.
+
+## Version 1.2.1
+
+Conversations keep their saved section during new activity and when reopening after Close for now. Existing section assignments from 1.2.0 carry over.
+
+## Version 1.2.0
+
+Added named sections, drag-and-drop for chats and section order, collapsible headers with status counts, and section settings.
 
 ## Version 1.1.1
 

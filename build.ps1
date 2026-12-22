@@ -39,7 +39,7 @@ try {
     }
 }finally{$sdk.Dispose()}
 $names=@(Get-ChildItem -LiteralPath $payload -File | Select-Object -ExpandProperty Name)
-$names+=@('board.ico','CalicoActiveConversations.exe','VerifyRelease.exe','board.py','updates.py','board.js','index.html','style.css','mark.svg','VERSION','README.md','NOTICE.txt')
+$names+=@('board.ico','CalicoActiveConversations.exe','VerifyRelease.exe','board.py','updates.py','board.js','notepad.js','index.html','style.css','mark.svg','VERSION','README.md','NOTICE.txt')
 $names | ForEach-Object {'Delete "$INSTDIR\$1\'+$_+'"'} | Set-Content -LiteralPath "$dest\owned-files.nsh" -Encoding ascii
 Push-Location -LiteralPath $dest
 try {
